@@ -1,12 +1,43 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:formready/screens/image_tools_screens.dart';
+import 'package:formready/screens/pdf_tools_screens.dart';
+import 'package:formready/services/formready_engine.dart';
+import 'package:share_plus/share_plus.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const FormReadyApp());
 }
 
-class FormReadyApp extends StatelessWidget {
+class FormReadyApp extends StatefulWidget {
   const FormReadyApp({super.key});
+
+  @override
+  State<FormReadyApp> createState() => _FormReadyAppState();
+}
+
+class _FormReadyAppState extends State<FormReadyApp> {
+  bool _showSplash = true;
+  Timer? _splashTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _splashTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted) {
+        setState(() => _showSplash = false);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _splashTimer?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -21,248 +52,218 @@ class FormReadyApp extends StatelessWidget {
           secondary: const Color(0xFF0B2545),
         ),
         scaffoldBackgroundColor: Colors.white,
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Color(0xFF0B2545),
+          foregroundColor: Colors.white,
+          elevation: 0,
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFF1D63ED),
+            foregroundColor: Colors.white,
+            minimumSize: const Size.fromHeight(48),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+        ),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: const Color(0xFFF3F6FA),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+          ),
+        ),
       ),
-      home: const FormReadyShell(),
+      home: _showSplash ? const _SplashView() : const FormReadyMainShell(),
     );
   }
 }
 
-class FormReadyShell extends StatefulWidget {
-  const FormReadyShell({super.key});
-
-  @override
-  State<FormReadyShell> createState() => _FormReadyShellState();
-}
-
-class _FormReadyShellState extends State<FormReadyShell> {
-  int _selectedTab = 0;
-  String _searchText = '';
-
-  final List> _tools = [
-    {
-      'title': 'Image Compressor',
-      'subtitle': 'Reduce image size to your desired KB',
-      'icon': Icons.photo_size_select_large_rounded,
-      'color': const Color(0xFF1D63ED),
-      'bg': const Color(0xFFEBF3FF),
-    },
-    {
-      'title': 'Passport Photo Studio',
-      'subtitle': 'Crop, resize & prepare photos',
-      'icon': Icons.portrait_rounded,
-      'color': const Color(0xFF4F46E5),
-      'bg': const Color(0xFFEEF2FF),
-    },
-    {
-      'title': 'Image to PDF',
-      'subtitle': 'Convert images to PDF document',
-      'icon': Icons.picture_as_pdf_rounded,
-      'color': const Color(0xFF16A34A),
-      'bg': const Color(0xFFECFDF5),
-    },
-    {
-      'title': 'PDF Compressor',
-      'subtitle': 'Reduce PDF size efficiently',
-      'icon': Icons.compress_rounded,
-      'color': const Color(0xFFEA580C),
-      'bg': const Color(0xFFFFF7ED),
-    },
-    {
-      'title': 'Signature Editor',
-      'subtitle': 'Resize & enhance your signature',
-      'icon': Icons.draw_rounded,
-      'color': const Color(0xFF7C3AED),
-      'bg': const Color(0xFFF5F3FF),
-    },
-    {
-      'title': 'PDF Manager',
-      'subtitle': 'Merge, split & manage PDFs',
-      'icon': Icons.folder_copy_rounded,
-      'color': const Color(0xFF0284C7),
-      'bg': const Color(0xFFF0F9FF),
-    },
-  ];
+class _SplashView extends StatelessWidget {
+  const _SplashView();
 
   @override
   Widget build(BuildContext context) {
-    final filteredTools = _tools.where((tool) {
-      final q = _searchText.toLowerCase().trim();
-      if (q.isEmpty) return true;
-      return tool['title'].toString().toLowerCase().contains(q) ||
-          tool['subtitle'].toString().toLowerCase().contains(q);
-    }).toList();
-
     return Scaffold(
-      body: _selectedTab == 0
-          ? CustomScrollView(
-              slivers: [
-                SliverToBoxAdapter(
-                  child: Container(
-                    decoration: const BoxDecoration(
-                      color: Color(0xFF0B2545),
-                      borderRadius: BorderRadius.vertical(
-                        bottom: Radius.circular(28),
-                      ),
-                    ),
-                    padding: EdgeInsets.fromLTRB(
-                      20,
-                      MediaQuery.paddingOf(context).top + 16,
-                      20,
-                      24,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              width: 44,
-                              height: 44,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF1D63ED),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: const Icon(
-                                Icons.fact_check_rounded,
-                                color: Colors.white,
-                                size: 26,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            const Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'FormReady',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 22,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                Text(
-                                  'Prepare. Compress. Convert. Submit.',
-                                  style: TextStyle(
-                                    color: Color(0xFFBFDBFE),
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 18),
-                        const Text(
-                          'Welcome!',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 24,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        const Text(
-                          'Get your documents ready in seconds.',
-                          style: TextStyle(
-                            color: Color(0xFFE2E8F0),
-                            fontSize: 14,
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        TextField(
-                          onChanged: (val) => setState(() => _searchText = val),
-                          decoration: InputDecoration(
-                            hintText: 'Search tools...',
-                            filled: true,
-                            fillColor: Colors.white,
-                            prefixIcon: const Icon(Icons.search_rounded),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(28),
-                              borderSide: BorderSide.none,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                SliverPadding(
-                  padding: const EdgeInsets.all(16),
-                  sliver: SliverGrid(
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 2,
-                      mainAxisSpacing: 12,
-                      crossAxisSpacing: 12,
-                      childAspectRatio: 1.08,
-                    ),
-                    delegate: SliverChildBuilderDelegate(
-                      (context, index) {
-                        final tool = filteredTools[index];
-                        return InkWell(
-                          borderRadius: BorderRadius.circular(16),
-                          onTap: () {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  '${tool['title']} — coming in the next step!',
-                                ),
-                              ),
-                            );
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: tool['bg'] as Color,
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Icon(
-                                  tool['icon'] as IconData,
-                                  color: tool['color'] as Color,
-                                  size: 28,
-                                ),
-                                const Spacer(),
-                                Text(
-                                  tool['title'] as String,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 15,
-                                    color: Color(0xFF0F172A),
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  tool['subtitle'] as String,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: Color(0xFF475569),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                      childCount: filteredTools.length,
-                    ),
-                  ),
-                ),
-              ],
-            )
-          : Center(
-              child: Text(
-                ['Home', 'All Tools', 'History', 'Settings'][_selectedTab],
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                ),
+      backgroundColor: const Color(0xFF0B2545),
+      body: Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 82,
+              height: 82,
+              decoration: BoxDecoration(
+                color: const Color(0xFF1D63ED),
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: const Icon(
+                Icons.fact_check_rounded,
+                color: Colors.white,
+                size: 44,
               ),
             ),
+            const SizedBox(height: 20),
+            const Text(
+              'FormReady',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 30,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Prepare. Compress. Convert. Submit.',
+              style: TextStyle(
+                color: Color(0xFFBFDBFE),
+                fontSize: 13.5,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ToolMeta {
+  const _ToolMeta({
+    required this.id,
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.color,
+    required this.bg,
+  });
+
+  final String id;
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final Color color;
+  final Color bg;
+}
+
+class FormReadyMainShell extends StatefulWidget {
+  const FormReadyMainShell({super.key});
+
+  @override
+  State<FormReadyMainShell> createState() => _FormReadyMainShellState();
+}
+
+class _FormReadyMainShellState extends State<FormReadyMainShell> {
+  int _selectedTab = 0;
+  String _searchText = '';
+  List<ProcessedRecord> _history = [];
+
+  static const List<_ToolMeta> _tools = [
+    _ToolMeta(
+      id: 'image_compressor',
+      title: 'Image Compressor',
+      subtitle: 'Reduce image size to your desired KB',
+      icon: Icons.photo_size_select_large_rounded,
+      color: Color(0xFF1D63ED),
+      bg: Color(0xFFEBF3FF),
+    ),
+    _ToolMeta(
+      id: 'passport_photo',
+      title: 'Passport Photo Studio',
+      subtitle: 'Crop, resize & prepare photos',
+      icon: Icons.portrait_rounded,
+      color: Color(0xFF4F46E5),
+      bg: Color(0xFFEEF2FF),
+    ),
+    _ToolMeta(
+      id: 'image_to_pdf',
+      title: 'Image to PDF',
+      subtitle: 'Convert images to PDF document',
+      icon: Icons.picture_as_pdf_rounded,
+      color: Color(0xFF16A34A),
+      bg: Color(0xFFECFDF5),
+    ),
+    _ToolMeta(
+      id: 'pdf_compressor',
+      title: 'PDF Compressor',
+      subtitle: 'Reduce PDF size efficiently',
+      icon: Icons.compress_rounded,
+      color: Color(0xFFEA580C),
+      bg: Color(0xFFFFF7ED),
+    ),
+    _ToolMeta(
+      id: 'signature_editor',
+      title: 'Signature Editor',
+      subtitle: 'Resize & enhance your signature',
+      icon: Icons.draw_rounded,
+      color: Color(0xFF7C3AED),
+      bg: Color(0xFFF5F3FF),
+    ),
+    _ToolMeta(
+      id: 'pdf_manager',
+      title: 'PDF Manager',
+      subtitle: 'Merge, split & manage PDFs',
+      icon: Icons.folder_copy_rounded,
+      color: Color(0xFF0284C7),
+      bg: Color(0xFFF0F9FF),
+    ),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshHistory();
+  }
+
+  Future<void> _refreshHistory() async {
+    final items = await FormReadyEngine.loadHistory();
+    if (!mounted) return;
+    setState(() => _history = items);
+  }
+
+  Future<void> _openTool(_ToolMeta tool) async {
+    Widget? target;
+    switch (tool.id) {
+      case 'image_compressor':
+        target = ImageCompressorScreen(onCompleted: _refreshHistory);
+        break;
+      case 'passport_photo':
+        target = PassportPhotoStudioScreen(onCompleted: _refreshHistory);
+        break;
+      case 'image_to_pdf':
+        target = ImageToPdfScreen(onCompleted: _refreshHistory);
+        break;
+      case 'pdf_compressor':
+        target = PdfCompressorScreen(onCompleted: _refreshHistory);
+        break;
+      case 'signature_editor':
+        target = SignatureEditorScreen(onCompleted: _refreshHistory);
+        break;
+      case 'pdf_manager':
+        target = PdfManagerScreen(onCompleted: _refreshHistory);
+        break;
+    }
+    if (target == null) return;
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => target!));
+    await _refreshHistory();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tabs = [
+      _buildHomeTab(),
+      _buildToolsTab(),
+      _buildHistoryTab(),
+      _buildSettingsTab(),
+    ];
+
+    return Scaffold(
+      body: tabs[_selectedTab],
       bottomNavigationBar: NavigationBar(
         selectedIndex: _selectedTab,
         onDestinationSelected: (i) => setState(() => _selectedTab = i),
@@ -286,6 +287,346 @@ class _FormReadyShellState extends State<FormReadyShell> {
             icon: Icon(Icons.settings_outlined),
             selectedIcon: Icon(Icons.settings_rounded),
             label: 'Settings',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHomeTab() {
+    final filtered = _tools.where((t) {
+      final q = _searchText.toLowerCase().trim();
+      if (q.isEmpty) return true;
+      return t.title.toLowerCase().contains(q) ||
+          t.subtitle.toLowerCase().contains(q);
+    }).toList();
+
+    return CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Container(
+            decoration: const BoxDecoration(
+              color: Color(0xFF0B2545),
+              borderRadius: BorderRadius.vertical(bottom: Radius.circular(28)),
+            ),
+            padding: EdgeInsets.fromLTRB(
+              20,
+              MediaQuery.paddingOf(context).top + 16,
+              20,
+              24,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1D63ED),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(
+                        Icons.fact_check_rounded,
+                        color: Colors.white,
+                        size: 26,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    const Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'FormReady',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 22,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        Text(
+                          'Prepare. Compress. Convert. Submit.',
+                          style: TextStyle(
+                            color: Color(0xFFBFDBFE),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                const Text(
+                  'Welcome!',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 24,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Get your documents ready in seconds.',
+                  style: TextStyle(color: Color(0xFFE2E8F0), fontSize: 14),
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  onChanged: (v) => setState(() => _searchText = v),
+                  decoration: InputDecoration(
+                    hintText: 'Search tools...',
+                    filled: true,
+                    fillColor: Colors.white,
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(28),
+                      borderSide: BorderSide.none,
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(28),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
+          sliver: SliverGrid(
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              mainAxisSpacing: 12,
+              crossAxisSpacing: 12,
+              childAspectRatio: 1.08,
+            ),
+            delegate: SliverChildBuilderDelegate(
+              (context, index) {
+                final tool = filtered[index];
+                return InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: () => _openTool(tool),
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: tool.bg,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Icon(tool.icon, color: tool.color, size: 28),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              color: tool.color,
+                            ),
+                          ],
+                        ),
+                        const Spacer(),
+                        Text(
+                          tool.title,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 15,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          tool.subtitle,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFF475569),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+              childCount: filtered.length,
+            ),
+          ),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Recently Processed',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(() => _selectedTab = 2),
+                      child: const Text('See All'),
+                    ),
+                  ],
+                ),
+                if (_history.isEmpty)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF3F6FA),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: const Text(
+                      'No processed files yet. Choose a tool above to get started.',
+                      style: TextStyle(color: Color(0xFF475569)),
+                    ),
+                  )
+                else
+                  ..._history.take(3).map(_buildHistoryTile),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildToolsTab() {
+    return Scaffold(
+      appBar: AppBar(title: const Text('All Tools')),
+      body: ListView.separated(
+        padding: const EdgeInsets.all(16),
+        itemCount: _tools.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 10),
+        itemBuilder: (context, index) {
+          final tool = _tools[index];
+          return ListTile(
+            tileColor: tool.bg,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            leading: Icon(tool.icon, color: tool.color, size: 28),
+            title: Text(
+              tool.title,
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            subtitle: Text(tool.subtitle),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => _openTool(tool),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildHistoryTab() {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Processing History'),
+        actions: [
+          if (_history.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.delete_outline_rounded),
+              onPressed: () async {
+                await FormReadyEngine.clearHistory();
+                await _refreshHistory();
+              },
+            ),
+        ],
+      ),
+      body: _history.isEmpty
+          ? const Center(
+              child: Text('No processed files saved yet.'),
+            )
+          : ListView.builder(
+              padding: const EdgeInsets.all(16),
+              itemCount: _history.length,
+              itemBuilder: (context, i) => _buildHistoryTile(_history[i]),
+            ),
+    );
+  }
+
+  Widget _buildHistoryTile(ProcessedRecord item) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      color: const Color(0xFFF3F6FA),
+      elevation: 0,
+      child: ListTile(
+        title: Text(
+          item.fileName,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+        ),
+        subtitle: Text('${item.toolName} • ${item.note}'),
+        trailing: IconButton(
+          icon: const Icon(Icons.share_rounded),
+          onPressed: () async {
+            final f = File(item.filePath);
+            if (await f.exists()) {
+              await Share.shareXFiles([XFile(f.path)]);
+            } else if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('File no longer exists on device.')),
+              );
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSettingsTab() {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Settings')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          ListTile(
+            tileColor: const Color(0xFFF3F6FA),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            leading: const Icon(Icons.cleaning_services_outlined),
+            title: const Text('Clear Temporary Cache'),
+            subtitle: const Text('Free up temporary processing files'),
+            onTap: () async {
+              await FormReadyEngine.clearTempFiles();
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Temporary files cleared.')),
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+          ListTile(
+            tileColor: const Color(0xFFF3F6FA),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            leading: const Icon(Icons.delete_forever_outlined),
+            title: const Text('Clear Processing History'),
+            onTap: () async {
+              await FormReadyEngine.clearHistory();
+              await _refreshHistory();
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('History cleared.')),
+              );
+            },
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            'Offline & Privacy Note: Document and image processing runs locally on your device. Advertising and consent SDKs (when enabled) may process device or ad-related signals.',
+            style: TextStyle(fontSize: 12.5, color: Color(0xFF475569)),
           ),
         ],
       ),
