@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
@@ -158,8 +157,6 @@ class FormReadyEngine {
     await prefs.remove(_historyKey);
   }
 
-  /// Compresses an image iteratively toward [targetKb] using quality binary search
-  /// and progressive dimension scaling when needed, without falsifying output size.
   static Future<ImageCompressionResult> compressImageToTarget({
     required File sourceFile,
     required int targetKb,
@@ -178,9 +175,7 @@ class FormReadyEngine {
     int currentHeight = decoded.height;
     Uint8List bestBytes = rawBytes;
     int bestQuality = 90;
-    bool reached = originalBytes <= targetBytes;
 
-    // Limit extreme initial resolutions (> 2400px) to protect low-RAM phones
     const int maxInitialSide = 2400;
     if (currentWidth > maxInitialSide || currentHeight > maxInitialSide) {
       final ratio = currentWidth > currentHeight
@@ -213,7 +208,7 @@ class FormReadyEngine {
         if (candidate.length <= targetBytes) {
           stepBest = candidate;
           stepBestQuality = mid;
-          low = mid + 1; // Try higher quality while staying <= targetBytes
+          low = mid + 1;
         } else {
           if (stepBest == null || candidate.length < bestBytes.length) {
             bestBytes = candidate;
@@ -226,11 +221,9 @@ class FormReadyEngine {
       if (stepBest != null) {
         bestBytes = stepBest;
         bestQuality = stepBestQuality;
-        reached = true;
         break;
       }
 
-      // Reduce dimensions by 20% for next pass if still above target
       if (currentWidth <= 180 || currentHeight <= 180) {
         break;
       }
@@ -253,9 +246,9 @@ class FormReadyEngine {
     final actuallyUnderTarget = actualBytes <= targetBytes;
 
     final message = actuallyUnderTarget
-        ? 'Target met: ${formatBytes(actualBytes)} (within ${targetKb} KB limit).'
+        ? 'Target met: ${formatBytes(actualBytes)} (within $targetKb KB limit).'
         : 'Closest readable result is ${formatBytes(actualBytes)}. '
-            'The ${targetKb} KB target could not be reached without severe quality loss—try JPG format or a slightly higher KB limit.';
+            'The $targetKb KB target could not be reached without severe quality loss—try JPG format or a slightly higher KB limit.';
 
     await saveHistoryRecord(
       ProcessedRecord(
@@ -266,7 +259,7 @@ class FormReadyEngine {
         originalBytes: originalBytes,
         outputBytes: actualBytes,
         createdAtIso: DateTime.now().toIso8601String(),
-        note: 'Target ${targetKb} KB -> ${formatBytes(actualBytes)}',
+        note: 'Target $targetKb KB -> ${formatBytes(actualBytes)}',
       ),
     );
 
@@ -283,7 +276,6 @@ class FormReadyEngine {
     );
   }
 
-  /// Crops to center/adjusted framing, resizes to exact pixel dimensions, and compresses.
   static Future<ImageCompressionResult> processPassportPhoto({
     required File sourceFile,
     required int targetWidthPx,
@@ -328,6 +320,7 @@ class FormReadyEngine {
     final finalName =
         'Passport_${targetWidthPx}x${targetHeightPx}_${DateTime.now().millisecondsSinceEpoch}.jpg';
     final finalFile = await result.outputFile.copy('${outDir.path}/$finalName');
+    final finalLen = await finalFile.length();
 
     await saveHistoryRecord(
       ProcessedRecord(
@@ -336,18 +329,18 @@ class FormReadyEngine {
         fileName: finalName,
         filePath: finalFile.path,
         originalBytes: originalBytes,
-        outputBytes: await finalFile.length(),
+        outputBytes: finalLen,
         createdAtIso: DateTime.now().toIso8601String(),
-        note: '${targetWidthPx}x${targetHeightPx}px • ${formatBytes(await finalFile.length())}',
+        note: '${targetWidthPx}x${targetHeightPx}px • ${formatBytes(finalLen)}',
       ),
     );
 
     return ImageCompressionResult(
       outputFile: finalFile,
       originalBytes: originalBytes,
-      outputBytes: await finalFile.length(),
+      outputBytes: finalLen,
       targetBytes: maxKb * 1024,
-      targetReached: (await finalFile.length()) <= maxKb * 1024,
+      targetReached: finalLen <= maxKb * 1024,
       qualityUsed: result.qualityUsed,
       width: targetWidthPx,
       height: targetHeightPx,
@@ -355,7 +348,6 @@ class FormReadyEngine {
     );
   }
 
-  /// Enhances signature contrast/brightness, resizes, and exports as JPG or PNG.
   static Future<ImageCompressionResult> processSignature({
     required File sourceFile,
     required int targetWidthPx,
@@ -429,7 +421,6 @@ class FormReadyEngine {
     );
   }
 
-  /// Generates a multi-page PDF from ordered image files.
   static Future<File> createPdfFromImages({
     required List<File> imageFiles,
     required PdfPageFormat pageFormat,
@@ -487,8 +478,6 @@ class FormReadyEngine {
     return outFile;
   }
 
-  /// Compresses a PDF by rasterizing pages at controlled DPI & JPEG quality,
-  /// then validates that the output PDF renders cleanly.
   static Future> compressPdf({
     required File sourcePdf,
     required double dpi,
@@ -526,7 +515,6 @@ class FormReadyEngine {
 
     final outputBytes = await doc.save();
 
-    // Validate output PDF readability
     int validatedPages = 0;
     await for (final _ in Printing.raster(outputBytes, dpi: 36)) {
       validatedPages++;
@@ -569,7 +557,6 @@ class FormReadyEngine {
     };
   }
 
-  /// Merges multiple PDFs or extracts specific 1-based page numbers into a new PDF.
   static Future<File> mergeOrExtractPdfs({
     required List<File> pdfFiles,
     Set<int>? oneBasedPagesToKeep,
