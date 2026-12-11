@@ -43,6 +43,9 @@ jobs:
       - name: Install Flutter packages
         run: flutter pub get
 
+      - name: Generate launcher icons
+        run: dart run flutter_launcher_icons
+
       - name: Build test APK
         run: flutter build apk --release --no-shrink
 
