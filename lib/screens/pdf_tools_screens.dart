@@ -26,7 +26,7 @@ class _ImageToPdfScreenState extends State<ImageToPdfScreen> {
   File? _generatedPdf;
   String? _errorText;
 
-  Future<void> _addImages() async {
+  Future _addImages() async {
     setState(() => _errorText = null);
     try {
       final picked = await _picker.pickMultiImage();
@@ -59,7 +59,7 @@ class _ImageToPdfScreenState extends State<ImageToPdfScreen> {
     });
   }
 
-  Future<void> _createPdf() async {
+  Future _createPdf() async {
     if (_selectedImages.isEmpty) {
       setState(() => _errorText = 'Add at least one image first.');
       return;
@@ -77,7 +77,7 @@ class _ImageToPdfScreenState extends State<ImageToPdfScreen> {
         pageFormat: _useLetter ? PdfPageFormat.letter : PdfPageFormat.a4,
         landscape: _landscape,
         fitToPage: true,
-      );
+      ) as File;
       if (!mounted) return;
       setState(() {
         _generatedPdf = pdfFile;
@@ -223,11 +223,12 @@ class _ImageToPdfScreenState extends State<ImageToPdfScreen> {
           ],
           if (_generatedPdf != null) ...[
             const SizedBox(height: 16),
-            FutureBuilder<int>(
+            FutureBuilder(
               future: _generatedPdf!.length(),
               builder: (context, snap) {
-                final sizeText =
-                    snap.hasData ? FormReadyEngine.formatBytes(snap.data!) : '';
+                final sizeText = snap.hasData
+                    ? FormReadyEngine.formatBytes(snap.data as int)
+                    : '';
                 return Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
@@ -285,18 +286,18 @@ class PdfCompressorScreen extends StatefulWidget {
 class _PdfCompressorScreenState extends State<PdfCompressorScreen> {
   File? _pdfFile;
   int _originalBytes = 0;
-  int _levelIndex = 1; // 0 = High Quality, 1 = Balanced, 2 = Max Reduction
+  int _levelIndex = 1;
   bool _isCompressing = false;
   Map<String, dynamic>? _result;
   String? _errorText;
 
-  static const List> _levels = [
+  static const _levels = [
     {'label': 'High Quality (150 DPI)', 'dpi': 150.0, 'q': 80},
     {'label': 'Balanced (120 DPI)', 'dpi': 120.0, 'q': 62},
     {'label': 'Smaller Size (96 DPI)', 'dpi': 96.0, 'q': 45},
   ];
 
-  Future<void> _pickPdf() async {
+  Future _pickPdf() async {
     setState(() => _errorText = null);
     final picked = await FilePicker.platform.pickFiles(
       type: FileType.custom,
@@ -312,7 +313,7 @@ class _PdfCompressorScreenState extends State<PdfCompressorScreen> {
     });
   }
 
-  Future<void> _compressPdf() async {
+  Future _compressPdf() async {
     if (_pdfFile == null) {
       setState(() => _errorText = 'Select a PDF document first.');
       return;
@@ -330,7 +331,7 @@ class _PdfCompressorScreenState extends State<PdfCompressorScreen> {
         sourcePdf: _pdfFile!,
         dpi: level['dpi'] as double,
         jpegQuality: level['q'] as int,
-      );
+      ) as Map<String, dynamic>;
       if (!mounted) return;
       setState(() {
         _result = res;
@@ -492,7 +493,7 @@ class _PdfManagerScreenState extends State<PdfManagerScreen> {
     super.dispose();
   }
 
-  Future<void> _pickPdfs() async {
+  Future _pickPdfs() async {
     setState(() => _errorText = null);
     final picked = await FilePicker.platform.pickFiles(
       type: FileType.custom,
@@ -510,15 +511,15 @@ class _PdfManagerScreenState extends State<PdfManagerScreen> {
 
   Set<int>? _parsePageNumbers() {
     if (!_extractMode) return null;
-    final set = <int>{};
+    final pages = <int>{};
     for (final part in _pagesController.text.split(',')) {
       final n = int.tryParse(part.trim());
-      if (n != null && n > 0) set.add(n);
+      if (n != null && n > 0) pages.add(n);
     }
-    return set;
+    return pages;
   }
 
-  Future<void> _runAction() async {
+  Future _runAction() async {
     if (_pdfs.isEmpty) {
       setState(() => _errorText = 'Select at least one PDF file first.');
       return;
@@ -541,7 +542,7 @@ class _PdfManagerScreenState extends State<PdfManagerScreen> {
         pdfFiles: _pdfs,
         oneBasedPagesToKeep: pages,
         actionLabel: _extractMode ? 'Extracted' : 'Merged',
-      );
+      ) as File;
       if (!mounted) return;
       setState(() {
         _outputPdf = out;
