@@ -1,0 +1,655 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:formready/services/formready_engine.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:pdf/pdf.dart';
+import 'package:share_plus/share_plus.dart';
+
+class ImageToPdfScreen extends StatefulWidget {
+  const ImageToPdfScreen({super.key, required this.onCompleted});
+
+  final VoidCallback onCompleted;
+
+  @override
+  State<ImageToPdfScreen> createState() => _ImageToPdfScreenState();
+}
+
+class _ImageToPdfScreenState extends State<ImageToPdfScreen> {
+  final ImagePicker _picker = ImagePicker();
+  final List<File> _selectedImages = [];
+
+  bool _useLetter = false;
+  bool _landscape = false;
+  bool _isBuilding = false;
+  File? _generatedPdf;
+  String? _errorText;
+
+  Future<void> _addImages() async {
+    setState(() => _errorText = null);
+    try {
+      final picked = await _picker.pickMultiImage();
+      if (picked.isEmpty) return;
+      setState(() {
+        for (final x in picked) {
+          _selectedImages.add(File(x.path));
+        }
+        _generatedPdf = null;
+      });
+    } catch (e) {
+      setState(() => _errorText = 'Could not pick images: $e');
+    }
+  }
+
+  void _moveImage(int index, int delta) {
+    final target = index + delta;
+    if (target < 0 || target >= _selectedImages.length) return;
+    setState(() {
+      final item = _selectedImages.removeAt(index);
+      _selectedImages.insert(target, item);
+      _generatedPdf = null;
+    });
+  }
+
+  void _removeImage(int index) {
+    setState(() {
+      _selectedImages.removeAt(index);
+      _generatedPdf = null;
+    });
+  }
+
+  Future<void> _createPdf() async {
+    if (_selectedImages.isEmpty) {
+      setState(() => _errorText = 'Add at least one image first.');
+      return;
+    }
+
+    setState(() {
+      _isBuilding = true;
+      _errorText = null;
+      _generatedPdf = null;
+    });
+
+    try {
+      final pdfFile = await FormReadyEngine.createPdfFromImages(
+        imageFiles: _selectedImages,
+        pageFormat: _useLetter ? PdfPageFormat.letter : PdfPageFormat.a4,
+        landscape: _landscape,
+        fitToPage: true,
+      );
+      if (!mounted) return;
+      setState(() {
+        _generatedPdf = pdfFile;
+        _isBuilding = false;
+      });
+      widget.onCompleted();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isBuilding = false;
+        _errorText = 'PDF creation failed: $e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Image to PDF')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          FilledButton.icon(
+            onPressed: _isBuilding ? null : _addImages,
+            icon: const Icon(Icons.add_photo_alternate_rounded),
+            label: Text(
+              _selectedImages.isEmpty
+                  ? 'Select Images'
+                  : 'Add More Images (${_selectedImages.length} selected)',
+            ),
+          ),
+          if (_errorText != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              _errorText!,
+              style: const TextStyle(color: Color(0xFFDC2626)),
+            ),
+          ],
+          if (_selectedImages.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            const Text(
+              'Page Size & Orientation',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                ChoiceChip(
+                  label: const Text('A4'),
+                  selected: !_useLetter,
+                  onSelected: (_) => setState(() => _useLetter = false),
+                ),
+                ChoiceChip(
+                  label: const Text('Letter'),
+                  selected: _useLetter,
+                  onSelected: (_) => setState(() => _useLetter = true),
+                ),
+                ChoiceChip(
+                  label: const Text('Portrait'),
+                  selected: !_landscape,
+                  onSelected: (_) => setState(() => _landscape = false),
+                ),
+                ChoiceChip(
+                  label: const Text('Landscape'),
+                  selected: _landscape,
+                  onSelected: (_) => setState(() => _landscape = true),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            const Text(
+              'Selected Pages (Order Preserved)',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+            ),
+            const SizedBox(height: 8),
+            ...List.generate(_selectedImages.length, (i) {
+              final f = _selectedImages[i];
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF3F6FA),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.file(
+                        f,
+                        width: 52,
+                        height: 52,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Page ${i + 1}',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.arrow_upward_rounded),
+                      onPressed: i == 0 ? null : () => _moveImage(i, -1),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.arrow_downward_rounded),
+                      onPressed: i == _selectedImages.length - 1
+                          ? null
+                          : () => _moveImage(i, 1),
+                    ),
+                    IconButton(
+                      icon: const Icon(
+                        Icons.delete_outline_rounded,
+                        color: Color(0xFFDC2626),
+                      ),
+                      onPressed: () => _removeImage(i),
+                    ),
+                  ],
+                ),
+              );
+            }),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: _isBuilding ? null : _createPdf,
+              icon: _isBuilding
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.picture_as_pdf_rounded),
+              label: Text(
+                _isBuilding ? 'Generating PDF...' : 'Generate PDF',
+              ),
+            ),
+          ],
+          if (_generatedPdf != null) ...[
+            const SizedBox(height: 16),
+            FutureBuilder<int>(
+              future: _generatedPdf!.length(),
+              builder: (context, snap) {
+                final sizeText =
+                    snap.hasData ? FormReadyEngine.formatBytes(snap.data!) : '';
+                return Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFECFDF5),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: const Color(0xFF16A34A).withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'PDF Ready ($sizeText)',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF15803D),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        _generatedPdf!.path.split('/').last,
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                      const SizedBox(height: 12),
+                      FilledButton.icon(
+                        onPressed: () => Share.shareXFiles(
+                          [XFile(_generatedPdf!.path)],
+                          text: 'PDF created with FormReady',
+                        ),
+                        icon: const Icon(Icons.share_rounded),
+                        label: const Text('Share / Save PDF'),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class PdfCompressorScreen extends StatefulWidget {
+  const PdfCompressorScreen({super.key, required this.onCompleted});
+
+  final VoidCallback onCompleted;
+
+  @override
+  State<PdfCompressorScreen> createState() => _PdfCompressorScreenState();
+}
+
+class _PdfCompressorScreenState extends State<PdfCompressorScreen> {
+  File? _pdfFile;
+  int _originalBytes = 0;
+  int _levelIndex = 1; // 0 = High Quality, 1 = Balanced, 2 = Max Reduction
+  bool _isCompressing = false;
+  Map<String, dynamic>? _result;
+  String? _errorText;
+
+  static const List> _levels = [
+    {'label': 'High Quality (150 DPI)', 'dpi': 150.0, 'q': 80},
+    {'label': 'Balanced (120 DPI)', 'dpi': 120.0, 'q': 62},
+    {'label': 'Smaller Size (96 DPI)', 'dpi': 96.0, 'q': 45},
+  ];
+
+  Future<void> _pickPdf() async {
+    setState(() => _errorText = null);
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['pdf'],
+    );
+    if (picked == null || picked.files.single.path == null) return;
+    final file = File(picked.files.single.path!);
+    final bytes = await file.length();
+    setState(() {
+      _pdfFile = file;
+      _originalBytes = bytes;
+      _result = null;
+    });
+  }
+
+  Future<void> _compressPdf() async {
+    if (_pdfFile == null) {
+      setState(() => _errorText = 'Select a PDF document first.');
+      return;
+    }
+
+    final level = _levels[_levelIndex];
+    setState(() {
+      _isCompressing = true;
+      _errorText = null;
+      _result = null;
+    });
+
+    try {
+      final res = await FormReadyEngine.compressPdf(
+        sourcePdf: _pdfFile!,
+        dpi: level['dpi'] as double,
+        jpegQuality: level['q'] as int,
+      );
+      if (!mounted) return;
+      setState(() {
+        _result = res;
+        _isCompressing = false;
+      });
+      widget.onCompleted();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isCompressing = false;
+        _errorText = 'PDF compression failed: $e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('PDF Compressor')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          FilledButton.icon(
+            onPressed: _isCompressing ? null : _pickPdf,
+            icon: const Icon(Icons.picture_as_pdf_rounded),
+            label: Text(_pdfFile == null ? 'Select PDF File' : 'Change PDF File'),
+          ),
+          if (_errorText != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              _errorText!,
+              style: const TextStyle(color: Color(0xFFDC2626)),
+            ),
+          ],
+          if (_pdfFile != null) ...[
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF3F6FA),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _pdfFile!.path.split('/').last,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Original size: ${FormReadyEngine.formatBytes(_originalBytes)}',
+                    style: const TextStyle(color: Color(0xFF475569)),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            const Text(
+              'Compression Level',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: List.generate(_levels.length, (i) {
+                return ChoiceChip(
+                  label: Text(_levels[i]['label'] as String),
+                  selected: _levelIndex == i,
+                  onSelected: (_) => setState(() => _levelIndex = i),
+                );
+              }),
+            ),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: _isCompressing ? null : _compressPdf,
+              icon: _isCompressing
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.compress_rounded),
+              label: Text(
+                _isCompressing ? 'Compressing PDF...' : 'Compress PDF',
+              ),
+            ),
+          ],
+          if (_result != null) ...[
+            const SizedBox(height: 18),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF3F6FA),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    (_result!['shrank'] as bool)
+                        ? 'Compressed & Validated (${_result!['pageCount']} pages)'
+                        : 'Output Validated — Already compact or text-heavy PDF',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Before: ${FormReadyEngine.formatBytes(_result!['originalBytes'] as int)}  ->  '
+                    'After: ${FormReadyEngine.formatBytes(_result!['outputBytes'] as int)}',
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton.icon(
+                    onPressed: () {
+                      final outFile = _result!['file'] as File;
+                      Share.shareXFiles(
+                        [XFile(outFile.path)],
+                        text: 'Compressed PDF from FormReady',
+                      );
+                    },
+                    icon: const Icon(Icons.share_rounded),
+                    label: const Text('Share / Save Compressed PDF'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class PdfManagerScreen extends StatefulWidget {
+  const PdfManagerScreen({super.key, required this.onCompleted});
+
+  final VoidCallback onCompleted;
+
+  @override
+  State<PdfManagerScreen> createState() => _PdfManagerScreenState();
+}
+
+class _PdfManagerScreenState extends State<PdfManagerScreen> {
+  final List<File> _pdfs = [];
+  final TextEditingController _pagesController = TextEditingController();
+  bool _extractMode = false;
+  bool _isWorking = false;
+  File? _outputPdf;
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _pagesController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickPdfs() async {
+    setState(() => _errorText = null);
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['pdf'],
+      allowMultiple: true,
+    );
+    if (picked == null || picked.files.isEmpty) return;
+    setState(() {
+      for (final f in picked.files) {
+        if (f.path != null) _pdfs.add(File(f.path!));
+      }
+      _outputPdf = null;
+    });
+  }
+
+  Set<int>? _parsePageNumbers() {
+    if (!_extractMode) return null;
+    final set = <int>{};
+    for (final part in _pagesController.text.split(',')) {
+      final n = int.tryParse(part.trim());
+      if (n != null && n > 0) set.add(n);
+    }
+    return set;
+  }
+
+  Future<void> _runAction() async {
+    if (_pdfs.isEmpty) {
+      setState(() => _errorText = 'Select at least one PDF file first.');
+      return;
+    }
+
+    final pages = _parsePageNumbers();
+    if (_extractMode && (pages == null || pages.isEmpty)) {
+      setState(() => _errorText = 'Enter valid page numbers like 1, 2, 4.');
+      return;
+    }
+
+    setState(() {
+      _isWorking = true;
+      _errorText = null;
+      _outputPdf = null;
+    });
+
+    try {
+      final out = await FormReadyEngine.mergeOrExtractPdfs(
+        pdfFiles: _pdfs,
+        oneBasedPagesToKeep: pages,
+        actionLabel: _extractMode ? 'Extracted' : 'Merged',
+      );
+      if (!mounted) return;
+      setState(() {
+        _outputPdf = out;
+        _isWorking = false;
+      });
+      widget.onCompleted();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isWorking = false;
+        _errorText = 'Operation failed: $e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('PDF Manager')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          FilledButton.icon(
+            onPressed: _isWorking ? null : _pickPdfs,
+            icon: const Icon(Icons.folder_open_rounded),
+            label: Text(
+              _pdfs.isEmpty
+                  ? 'Select PDF Document(s)'
+                  : 'Add More PDFs (${_pdfs.length} selected)',
+            ),
+          ),
+          if (_errorText != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              _errorText!,
+              style: const TextStyle(color: Color(0xFFDC2626)),
+            ),
+          ],
+          if (_pdfs.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            ...List.generate(_pdfs.length, (i) {
+              return ListTile(
+                dense: true,
+                tileColor: const Color(0xFFF3F6FA),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                leading: const Icon(Icons.picture_as_pdf_rounded),
+                title: Text(_pdfs[i].path.split('/').last),
+                trailing: IconButton(
+                  icon: const Icon(Icons.close_rounded),
+                  onPressed: () => setState(() => _pdfs.removeAt(i)),
+                ),
+              );
+            }),
+            const SizedBox(height: 12),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Extract specific pages (Split / Select)'),
+              subtitle: const Text(
+                'Turn off to merge all selected PDFs in order.',
+              ),
+              value: _extractMode,
+              onChanged: (v) => setState(() => _extractMode = v),
+            ),
+            if (_extractMode) ...[
+              const SizedBox(height: 8),
+              TextField(
+                controller: _pagesController,
+                keyboardType: TextInputType.text,
+                decoration: const InputDecoration(
+                  labelText: 'Page numbers to keep (e.g. 1, 3, 5)',
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: _isWorking ? null : _runAction,
+              icon: _isWorking
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.done_all_rounded),
+              label: Text(
+                _isWorking
+                    ? 'Processing PDF...'
+                    : (_extractMode ? 'Extract Selected Pages' : 'Merge PDFs'),
+              ),
+            ),
+          ],
+          if (_outputPdf != null) ...[
+            const SizedBox(height: 18),
+            FilledButton.icon(
+              onPressed: () => Share.shareXFiles(
+                [XFile(_outputPdf!.path)],
+                text: 'Processed PDF from FormReady',
+              ),
+              icon: const Icon(Icons.share_rounded),
+              label: const Text('Share / Save Result PDF'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
