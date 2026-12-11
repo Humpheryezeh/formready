@@ -288,7 +288,7 @@ class _PdfCompressorScreenState extends State<PdfCompressorScreen> {
   int _originalBytes = 0;
   int _levelIndex = 1;
   bool _isCompressing = false;
-  Map<String, dynamic>? _result;
+  Map? _result;
   String? _errorText;
 
   static const _levels = [
@@ -331,7 +331,7 @@ class _PdfCompressorScreenState extends State<PdfCompressorScreen> {
         sourcePdf: _pdfFile!,
         dpi: level['dpi'] as double,
         jpegQuality: level['q'] as int,
-      ) as Map<String, dynamic>;
+      ) as Map;
       if (!mounted) return;
       setState(() {
         _result = res;
