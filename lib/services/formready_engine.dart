@@ -32,7 +32,7 @@ class ProcessedRecord {
   final String createdAtIso;
   final String note;
 
-  Map<String, dynamic> toJson() => {
+  Map toJson() => {
         'id': id,
         'toolName': toolName,
         'fileName': fileName,
@@ -43,7 +43,7 @@ class ProcessedRecord {
         'note': note,
       };
 
-  factory ProcessedRecord.fromJson(Map<String, dynamic> json) {
+  factory ProcessedRecord.fromJson(Map json) {
     return ProcessedRecord(
       id: json['id'] as String? ?? '',
       toolName: json['toolName'] as String? ?? 'Tool',
@@ -137,7 +137,7 @@ class FormReadyEngine {
     for (final item in raw) {
       try {
         records.add(
-          ProcessedRecord.fromJson(jsonDecode(item) as Map<String, dynamic>),
+          ProcessedRecord.fromJson(jsonDecode(item) as Map),
         );
       } catch (_) {}
     }
@@ -146,7 +146,7 @@ class FormReadyEngine {
 
   static Future saveHistoryRecord(ProcessedRecord record) async {
     final prefs = await SharedPreferences.getInstance();
-    final current = await loadHistory();
+    final current = await loadHistory() as List<ProcessedRecord>;
     current.insert(0, record);
     final trimmed = current.take(50).map((e) => jsonEncode(e.toJson())).toList();
     await prefs.setStringList(_historyKey, trimmed);
@@ -235,7 +235,7 @@ class FormReadyEngine {
     final finalW = finalDecoded?.width ?? currentWidth;
     final finalH = finalDecoded?.height ?? currentHeight;
 
-    final outDir = await getOutputDirectory();
+    final outDir = await getOutputDirectory() as Directory;
     final ext = keepPngIfPossible ? 'png' : 'jpg';
     final fileName =
         'FormReady_${targetKb}KB_${DateTime.now().millisecondsSinceEpoch}.$ext';
@@ -304,7 +304,7 @@ class FormReadyEngine {
       throw Exception('Failed to crop and resize photograph.');
     }
 
-    final tempDir = await getTempWorkDirectory();
+    final tempDir = await getTempWorkDirectory() as Directory;
     final tempCropped = File(
       '${tempDir.path}/passport_crop_${DateTime.now().millisecondsSinceEpoch}.jpg',
     );
@@ -314,9 +314,9 @@ class FormReadyEngine {
       sourceFile: tempCropped,
       targetKb: maxKb,
       keepPngIfPossible: false,
-    );
+    ) as ImageCompressionResult;
 
-    final outDir = await getOutputDirectory();
+    final outDir = await getOutputDirectory() as Directory;
     final finalName =
         'Passport_${targetWidthPx}x${targetHeightPx}_${DateTime.now().millisecondsSinceEpoch}.jpg';
     final finalFile = await result.outputFile.copy('${outDir.path}/$finalName');
@@ -376,7 +376,7 @@ class FormReadyEngine {
       throw Exception('Could not process signature image.');
     }
 
-    final tempDir = await getTempWorkDirectory();
+    final tempDir = await getTempWorkDirectory() as Directory;
     final ext = exportAsPng ? 'png' : 'jpg';
     final tempFile = File(
       '${tempDir.path}/sig_work_${DateTime.now().millisecondsSinceEpoch}.$ext',
@@ -387,9 +387,9 @@ class FormReadyEngine {
       sourceFile: tempFile,
       targetKb: targetKb,
       keepPngIfPossible: exportAsPng,
-    );
+    ) as ImageCompressionResult;
 
-    final outDir = await getOutputDirectory();
+    final outDir = await getOutputDirectory() as Directory;
     final fileName =
         'Signature_${DateTime.now().millisecondsSinceEpoch}.$ext';
     final finalFile = await compressed.outputFile.copy('${outDir.path}/$fileName');
@@ -456,7 +456,7 @@ class FormReadyEngine {
     }
 
     final pdfBytes = await doc.save();
-    final outDir = await getOutputDirectory();
+    final outDir = await getOutputDirectory() as Directory;
     final fileName =
         'FormReady_Doc_${DateTime.now().millisecondsSinceEpoch}.pdf';
     final outFile = File('${outDir.path}/$fileName');
@@ -524,7 +524,7 @@ class FormReadyEngine {
       throw Exception('Compressed PDF failed validation check.');
     }
 
-    final outDir = await getOutputDirectory();
+    final outDir = await getOutputDirectory() as Directory;
     final fileName =
         'FormReady_Compressed_${DateTime.now().millisecondsSinceEpoch}.pdf';
     final outFile = File('${outDir.path}/$fileName');
@@ -604,7 +604,7 @@ class FormReadyEngine {
     }
 
     final savedBytes = await doc.save();
-    final outDir = await getOutputDirectory();
+    final outDir = await getOutputDirectory() as Directory;
     final fileName =
         'FormReady_${actionLabel}_${DateTime.now().millisecondsSinceEpoch}.pdf';
     final outFile = File('${outDir.path}/$fileName');
