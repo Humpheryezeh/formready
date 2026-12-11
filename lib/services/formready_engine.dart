@@ -101,7 +101,7 @@ class FormReadyEngine {
     return '${mb.toStringAsFixed(2)} MB';
   }
 
-  static Future<Directory> getOutputDirectory() async {
+  static Future getOutputDirectory() async {
     final base = await getApplicationDocumentsDirectory();
     final dir = Directory('${base.path}/formready_outputs');
     if (!await dir.exists()) {
@@ -110,7 +110,7 @@ class FormReadyEngine {
     return dir;
   }
 
-  static Future<Directory> getTempWorkDirectory() async {
+  static Future getTempWorkDirectory() async {
     final temp = await getTemporaryDirectory();
     final dir = Directory('${temp.path}/formready_work');
     if (!await dir.exists()) {
@@ -119,7 +119,7 @@ class FormReadyEngine {
     return dir;
   }
 
-  static Future<void> clearTempFiles() async {
+  static Future clearTempFiles() async {
     final dir = await getTempWorkDirectory();
     if (await dir.exists()) {
       await for (final entity in dir.list()) {
@@ -130,7 +130,7 @@ class FormReadyEngine {
     }
   }
 
-  static Future<List<ProcessedRecord>> loadHistory() async {
+  static Future loadHistory() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getStringList(_historyKey) ?? [];
     final records = <ProcessedRecord>[];
@@ -144,7 +144,7 @@ class FormReadyEngine {
     return records;
   }
 
-  static Future<void> saveHistoryRecord(ProcessedRecord record) async {
+  static Future saveHistoryRecord(ProcessedRecord record) async {
     final prefs = await SharedPreferences.getInstance();
     final current = await loadHistory();
     current.insert(0, record);
@@ -152,12 +152,12 @@ class FormReadyEngine {
     await prefs.setStringList(_historyKey, trimmed);
   }
 
-  static Future<void> clearHistory() async {
+  static Future clearHistory() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_historyKey);
   }
 
-  static Future<ImageCompressionResult> compressImageToTarget({
+  static Future compressImageToTarget({
     required File sourceFile,
     required int targetKb,
     required bool keepPngIfPossible,
@@ -276,7 +276,7 @@ class FormReadyEngine {
     );
   }
 
-  static Future<ImageCompressionResult> processPassportPhoto({
+  static Future processPassportPhoto({
     required File sourceFile,
     required int targetWidthPx,
     required int targetHeightPx,
@@ -348,7 +348,7 @@ class FormReadyEngine {
     );
   }
 
-  static Future<ImageCompressionResult> processSignature({
+  static Future processSignature({
     required File sourceFile,
     required int targetWidthPx,
     required double contrast,
@@ -421,7 +421,7 @@ class FormReadyEngine {
     );
   }
 
-  static Future<File> createPdfFromImages({
+  static Future createPdfFromImages({
     required List<File> imageFiles,
     required PdfPageFormat pageFormat,
     required bool landscape,
@@ -478,7 +478,7 @@ class FormReadyEngine {
     return outFile;
   }
 
-  static Future> compressPdf({
+  static Future compressPdf({
     required File sourcePdf,
     required double dpi,
     required int jpegQuality,
@@ -557,7 +557,7 @@ class FormReadyEngine {
     };
   }
 
-  static Future<File> mergeOrExtractPdfs({
+  static Future mergeOrExtractPdfs({
     required List<File> pdfFiles,
     Set<int>? oneBasedPagesToKeep,
     required String actionLabel,
