@@ -163,7 +163,7 @@ class _FormReadyMainShellState extends State<FormReadyMainShell> {
   String _searchText = '';
   List<ProcessedRecord> _history = [];
 
-  static const List<_ToolMeta> _tools = [
+  static const _tools = [
     _ToolMeta(
       id: 'image_compressor',
       title: 'Image Compressor',
@@ -220,13 +220,13 @@ class _FormReadyMainShellState extends State<FormReadyMainShell> {
     _refreshHistory();
   }
 
-  Future<void> _refreshHistory() async {
-    final items = await FormReadyEngine.loadHistory();
+  Future _refreshHistory() async {
+    final items = await FormReadyEngine.loadHistory() as List<ProcessedRecord>;
     if (!mounted) return;
     setState(() => _history = items);
   }
 
-  Future<void> _openTool(_ToolMeta tool) async {
+  Future _openTool(_ToolMeta tool) async {
     Widget? target;
     switch (tool.id) {
       case 'image_compressor':
