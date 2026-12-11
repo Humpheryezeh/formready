@@ -19,7 +19,7 @@ class _ImageCompressorScreenState extends State<ImageCompressorScreen> {
   final TextEditingController _customKbController =
       TextEditingController(text: '50');
 
-  static const List<int> _presetsKb = [20, 50, 100, 200, 500, 1024];
+  static const _presetsKb = [20, 50, 100, 200, 500, 1024];
 
   File? _sourceFile;
   int _originalBytes = 0;
@@ -27,7 +27,7 @@ class _ImageCompressorScreenState extends State<ImageCompressorScreen> {
   bool _useCustomKb = false;
   bool _keepPng = false;
   bool _isProcessing = false;
-  ImageCompressionResult? _result;
+  dynamic _result;
   String? _errorText;
 
   @override
@@ -36,11 +36,10 @@ class _ImageCompressorScreenState extends State<ImageCompressorScreen> {
     super.dispose();
   }
 
-  Future<void> _pickImage() async {
+  Future _pickImage() async {
     setState(() => _errorText = null);
     try {
-      final XFile? picked =
-          await _picker.pickImage(source: ImageSource.gallery);
+      final picked = await _picker.pickImage(source: ImageSource.gallery);
       if (picked == null) return;
       final file = File(picked.path);
       final bytes = await file.length();
@@ -64,7 +63,7 @@ class _ImageCompressorScreenState extends State<ImageCompressorScreen> {
     return _selectedTargetKb;
   }
 
-  Future<void> _runCompression() async {
+  Future _runCompression() async {
     if (_sourceFile == null) {
       setState(() => _errorText = 'Please select a photograph first.');
       return;
@@ -98,8 +97,8 @@ class _ImageCompressorScreenState extends State<ImageCompressorScreen> {
     }
   }
 
-  Future<void> _shareResult() async {
-    final file = _result?.outputFile;
+  Future _shareResult() async {
+    final file = _result?.outputFile as File?;
     if (file == null || !await file.exists()) return;
     await Share.shareXFiles(
       [XFile(file.path)],
@@ -215,16 +214,17 @@ class _ImageCompressorScreenState extends State<ImageCompressorScreen> {
           if (_result != null) ...[
             const SizedBox(height: 20),
             _StatusBanner(
-              text: _result!.message,
-              isSuccess: _result!.targetReached,
+              text: _result!.message as String,
+              isSuccess: _result!.targetReached as bool,
             ),
             const SizedBox(height: 12),
             _PreviewCard(
-              title: 'Compressed Output (${_result!.width}x${_result!.height}px)',
+              title:
+                  'Compressed Output (${_result!.width}x${_result!.height}px)',
               subtitle:
-                  '${FormReadyEngine.formatBytes(_result!.outputBytes)} '
-                  '(-${_result!.reductionPercent.toStringAsFixed(1)}%)',
-              file: _result!.outputFile,
+                  '${FormReadyEngine.formatBytes(_result!.outputBytes as int)} '
+                  '(-${(_result!.reductionPercent as double).toStringAsFixed(1)}%)',
+              file: _result!.outputFile as File,
             ),
             const SizedBox(height: 12),
             FilledButton.icon(
@@ -258,7 +258,7 @@ class _PassportPhotoStudioScreenState extends State<PassportPhotoStudioScreen> {
   final TextEditingController _maxKbController =
       TextEditingController(text: '100');
 
-  static const List> _presets = [
+  static const _presets = [
     {'label': '35x45 mm (413x531 px)', 'w': 413, 'h': 531},
     {'label': '2x2 in Square (600x600 px)', 'w': 600, 'h': 600},
     {'label': '50x50 mm (590x590 px)', 'w': 590, 'h': 590},
@@ -271,7 +271,7 @@ class _PassportPhotoStudioScreenState extends State<PassportPhotoStudioScreen> {
   double _offsetX = 0.0;
   double _offsetY = 0.0;
   bool _isProcessing = false;
-  ImageCompressionResult? _result;
+  dynamic _result;
   String? _errorText;
 
   @override
@@ -282,7 +282,7 @@ class _PassportPhotoStudioScreenState extends State<PassportPhotoStudioScreen> {
     super.dispose();
   }
 
-  Future<void> _pickPhoto() async {
+  Future _pickPhoto() async {
     setState(() => _errorText = null);
     final picked = await _picker.pickImage(source: ImageSource.gallery);
     if (picked == null) return;
@@ -295,7 +295,7 @@ class _PassportPhotoStudioScreenState extends State<PassportPhotoStudioScreen> {
     });
   }
 
-  Future<void> _generatePassportPhoto() async {
+  Future _generatePassportPhoto() async {
     if (_sourceFile == null) {
       setState(() => _errorText = 'Select a photograph first.');
       return;
@@ -467,19 +467,21 @@ class _PassportPhotoStudioScreenState extends State<PassportPhotoStudioScreen> {
           if (_result != null) ...[
             const SizedBox(height: 20),
             _StatusBanner(
-              text: _result!.message,
-              isSuccess: _result!.targetReached,
+              text: _result!.message as String,
+              isSuccess: _result!.targetReached as bool,
             ),
             const SizedBox(height: 12),
             _PreviewCard(
-              title: 'Final Passport Photo (${_result!.width}x${_result!.height}px)',
-              subtitle: FormReadyEngine.formatBytes(_result!.outputBytes),
-              file: _result!.outputFile,
+              title:
+                  'Final Passport Photo (${_result!.width}x${_result!.height}px)',
+              subtitle:
+                  FormReadyEngine.formatBytes(_result!.outputBytes as int),
+              file: _result!.outputFile as File,
             ),
             const SizedBox(height: 12),
             FilledButton.icon(
               onPressed: () => Share.shareXFiles(
-                [XFile(_result!.outputFile.path)],
+                [XFile((_result!.outputFile as File).path)],
                 text: 'Passport Photo prepared with FormReady',
               ),
               icon: const Icon(Icons.share_rounded),
@@ -512,7 +514,7 @@ class _SignatureEditorScreenState extends State<SignatureEditorScreen> {
   bool _highContrastInk = true;
   bool _exportAsPng = false;
   bool _isProcessing = false;
-  ImageCompressionResult? _result;
+  dynamic _result;
   String? _errorText;
 
   @override
@@ -521,7 +523,7 @@ class _SignatureEditorScreenState extends State<SignatureEditorScreen> {
     super.dispose();
   }
 
-  Future<void> _pickSignature() async {
+  Future _pickSignature() async {
     setState(() => _errorText = null);
     final picked = await _picker.pickImage(source: ImageSource.gallery);
     if (picked == null) return;
@@ -531,7 +533,7 @@ class _SignatureEditorScreenState extends State<SignatureEditorScreen> {
     });
   }
 
-  Future<void> _processSignature() async {
+  Future _processSignature() async {
     if (_sourceFile == null) {
       setState(() => _errorText = 'Select a signature photo first.');
       return;
@@ -653,19 +655,20 @@ class _SignatureEditorScreenState extends State<SignatureEditorScreen> {
           if (_result != null) ...[
             const SizedBox(height: 20),
             _StatusBanner(
-              text: _result!.message,
-              isSuccess: _result!.targetReached,
+              text: _result!.message as String,
+              isSuccess: _result!.targetReached as bool,
             ),
             const SizedBox(height: 12),
             _PreviewCard(
               title: 'Prepared Signature',
-              subtitle: FormReadyEngine.formatBytes(_result!.outputBytes),
-              file: _result!.outputFile,
+              subtitle:
+                  FormReadyEngine.formatBytes(_result!.outputBytes as int),
+              file: _result!.outputFile as File,
             ),
             const SizedBox(height: 12),
             FilledButton.icon(
               onPressed: () => Share.shareXFiles(
-                [XFile(_result!.outputFile.path)],
+                [XFile((_result!.outputFile as File).path)],
                 text: 'Signature prepared with FormReady',
               ),
               icon: const Icon(Icons.share_rounded),
