@@ -1008,7 +1008,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
   }
 
   Future<Uint8List> _buildPdfBytesFromText(String text) async {
-    final pageFormat = PdfPageFormat.a4.copyWith(marginAll: 36);
+    const pageFormat = PdfPageFormat(21.0 * PdfPageFormat.cm, 29.7 * PdfPageFormat.cm, marginLeft: 36, marginTop: 36, marginRight: 36, marginBottom: 36);
     return Printing.convertHtml(
       format: pageFormat,
       html:
