@@ -1,12 +1,16 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:formready/screens/image_tools_screens.dart';
 import 'package:formready/screens/pdf_tools_screens.dart';
 import 'package:formready/services/formready_engine.dart';
+import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:xml/xml.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -168,6 +172,14 @@ class _FormReadyMainShellState extends State<FormReadyMainShell> {
 
   static const _tools = [
     _ToolMeta(
+      id: 'doc_reader',
+      title: 'PDF & Doc Reader',
+      subtitle: 'Read PDF, DOCX & text files inside app',
+      icon: Icons.menu_book_rounded,
+      color: Color(0xFF0F766E),
+      bg: Color(0xFFF0FDFA),
+    ),
+    _ToolMeta(
       id: 'image_compressor',
       title: 'Image Compressor',
       subtitle: 'Reduce image size to your desired KB',
@@ -214,14 +226,6 @@ class _FormReadyMainShellState extends State<FormReadyMainShell> {
       icon: Icons.folder_copy_rounded,
       color: Color(0xFF0284C7),
       bg: Color(0xFFF0F9FF),
-    ),
-    _ToolMeta(
-      id: 'doc_reader',
-      title: 'PDF & Doc Reader',
-      subtitle: 'Read PDF & Word files cleanly',
-      icon: Icons.menu_book_rounded,
-      color: Color(0xFF0F766E),
-      bg: Color(0xFFF0FDFA),
     ),
   ];
 
@@ -286,6 +290,9 @@ class _FormReadyMainShellState extends State<FormReadyMainShell> {
   Future<void> _openTool(_ToolMeta tool) async {
     Widget? target;
     switch (tool.id) {
+      case 'doc_reader':
+        target = const DocumentReaderScreen();
+        break;
       case 'image_compressor':
         target = ImageCompressorScreen(onCompleted: _refreshHistory);
         break;
@@ -303,9 +310,6 @@ class _FormReadyMainShellState extends State<FormReadyMainShell> {
         break;
       case 'pdf_manager':
         target = PdfManagerScreen(onCompleted: _refreshHistory);
-        break;
-      case 'doc_reader':
-        target = const _QuickDocumentReaderScreen();
         break;
     }
     if (target == null) return;
@@ -428,14 +432,14 @@ class _FormReadyMainShellState extends State<FormReadyMainShell> {
                 ),
                 const SizedBox(height: 4),
                 const Text(
-                  'Get your documents ready in seconds.',
+                  'Read, compress, convert & prepare files in one app.',
                   style: TextStyle(color: Color(0xFFE2E8F0), fontSize: 14),
                 ),
                 const SizedBox(height: 16),
                 TextField(
                   onChanged: (v) => setState(() => _searchText = v),
                   decoration: InputDecoration(
-                    hintText: 'Search tools...',
+                    hintText: 'Search tools or reader...',
                     filled: true,
                     fillColor: Colors.white,
                     prefixIcon: const Icon(Icons.search_rounded),
@@ -546,7 +550,7 @@ class _FormReadyMainShellState extends State<FormReadyMainShell> {
                       borderRadius: BorderRadius.circular(14),
                     ),
                     child: const Text(
-                      'No processed files yet. Choose a tool above to get started.',
+                      'No processed files yet. Open PDF & Doc Reader or any tool above.',
                       style: TextStyle(color: Color(0xFF475569)),
                     ),
                   )
@@ -697,127 +701,318 @@ class _FormReadyMainShellState extends State<FormReadyMainShell> {
   }
 }
 
-class _QuickDocumentReaderScreen extends StatefulWidget {
-  const _QuickDocumentReaderScreen();
+class DocumentReaderScreen extends StatefulWidget {
+  const DocumentReaderScreen({super.key});
 
   @override
-  State<_QuickDocumentReaderScreen> createState() =>
-      _QuickDocumentReaderScreenState();
+  State<DocumentReaderScreen> createState() => _DocumentReaderScreenState();
 }
 
-class _QuickDocumentReaderScreenState
-    extends State<_QuickDocumentReaderScreen> {
+class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
+  File? _selectedFile;
   String? _fileName;
-  String? _filePath;
-  int? _fileBytes;
-  String? _textPreview;
+  String _mode = 'empty'; // empty | pdf | text
+  String _readableContent = '';
+  double _fontSize = 15.0;
+  bool _loading = false;
+  String? _error;
 
-  Future<void> _pickDocument() async {
+  Future<void> _openDocument() async {
+    setState(() => _error = null);
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
-      allowedExtensions: ['pdf', 'doc', 'docx', 'txt'],
+      allowedExtensions: ['pdf', 'docx', 'doc', 'txt', 'md', 'csv', 'json'],
     );
     if (result == null || result.files.isEmpty) return;
 
     final picked = result.files.single;
-    final path = picked.path;
-    String? preview;
+    if (picked.path == null) {
+      setState(() => _error = 'Could not access the selected file path.');
+      return;
+    }
 
-    if (path != null) {
-      final lower = picked.name.toLowerCase();
-      if (lower.endsWith('.txt')) {
-        preview = await File(path).readAsString();
-      } else {
-        preview =
-            'Selected: ${picked.name}\nSize: ${((picked.size) / 1024).toStringAsFixed(1)} KB\n\nReady to inspect, download, or share. Full multi-page PDF/DOCX rendering is being added in the next step.';
+    final file = File(picked.path!);
+    final lower = picked.name.toLowerCase();
+
+    setState(() {
+      _loading = true;
+      _selectedFile = file;
+      _fileName = picked.name;
+      _readableContent = '';
+    });
+
+    try {
+      if (lower.endsWith('.pdf')) {
+        if (!mounted) return;
+        setState(() {
+          _mode = 'pdf';
+          _loading = false;
+        });
+        return;
+      }
+
+      if (lower.endsWith('.docx')) {
+        final bytes = await file.readAsBytes();
+        final extracted = _extractDocxText(bytes);
+        if (!mounted) return;
+        setState(() {
+          _mode = 'text';
+          _readableContent = extracted.isEmpty
+              ? 'This DOCX file contains no readable body text (it may contain only images or tables).'
+              : extracted;
+          _loading = false;
+        });
+        return;
+      }
+
+      // Plain text / code / csv / json / fallback text scan
+      final bytes = await file.readAsBytes();
+      String text;
+      try {
+        text = utf8.decode(bytes, allowMalformed: true);
+      } catch (_) {
+        text = String.fromCharCodes(bytes);
+      }
+
+      if (lower.endsWith('.doc')) {
+        final cleaned = text
+            .replaceAll(RegExp(r'[^\x20-\x7E\r\n\t]'), ' ')
+            .replaceAll(RegExp(r' {3,}'), '\n')
+            .trim();
+        text = cleaned.isEmpty
+            ? 'Legacy .doc binary format detected. For best reading inside FormReady, save/convert the file as .docx or .pdf.'
+            : cleaned;
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _mode = 'text';
+        _readableContent = text;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'Unable to open document: $e';
+      });
+    }
+  }
+
+  String _extractDocxText(List<int> bytes) {
+    final archive = ZipDecoder().decodeBytes(bytes);
+    final docEntry = archive.files.firstWhere(
+      (f) => f.name == 'word/document.xml',
+      orElse: () => ArchiveFile('', 0, <int>[]),
+    );
+    if (docEntry.name.isEmpty) {
+      return 'Invalid or unsupported DOCX archive.';
+    }
+
+    final xmlString = utf8.decode(docEntry.content as List<int>, allowMalformed: true);
+    final document = XmlDocument.parse(xmlString);
+    final paragraphs = <String>[];
+
+    for (final p in document.findAllElements('w:p')) {
+      final buffer = StringBuffer();
+      for (final t in p.findAllElements('w:t')) {
+        buffer.write(t.innerText);
+      }
+      final line = buffer.toString().trim();
+      if (line.isNotEmpty) {
+        paragraphs.add(line);
       }
     }
 
-    if (!mounted) return;
-    setState(() {
-      _fileName = picked.name;
-      _filePath = path;
-      _fileBytes = picked.size;
-      _textPreview = preview;
-    });
+    return paragraphs.join('\n\n');
+  }
+
+  Future<void> _downloadCurrentFile() async {
+    if (_selectedFile == null || _fileName == null) return;
+    final bytes = await _selectedFile!.readAsBytes();
+    final ext = _fileName!.contains('.') ? _fileName!.split('.').last.toLowerCase() : null;
+    final saved = await FilePicker.platform.saveFile(
+      dialogTitle: 'Download Document',
+      fileName: _fileName!,
+      bytes: bytes,
+      type: ext != null ? FileType.custom : FileType.any,
+      allowedExtensions: ext != null ? [ext] : null,
+    );
+    if (saved != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Saved: $_fileName')),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('PDF & Doc Reader')),
+      appBar: AppBar(
+        title: Text(_fileName ?? 'PDF & Doc Reader'),
+        actions: [
+          IconButton(
+            tooltip: 'Open another file',
+            icon: const Icon(Icons.folder_open_rounded),
+            onPressed: _loading ? null : _openDocument,
+          ),
+        ],
+      ),
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              FilledButton.icon(
-                onPressed: _pickDocument,
-                icon: const Icon(Icons.folder_open_rounded),
-                label: const Text('Open PDF or Word Document'),
-              ),
-              const SizedBox(height: 16),
-              if (_fileName != null)
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF3F6FA),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        _fileName!,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 15,
-                        ),
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null
+                ? Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Center(
+                      child: Text(
+                        _error!,
+                        style: const TextStyle(color: Color(0xFFDC2626)),
+                        textAlign: TextAlign.center,
                       ),
-                      if (_fileBytes != null) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          '${(_fileBytes! / 1024).toStringAsFixed(1)} KB',
-                          style: const TextStyle(
-                            color: Color(0xFF475569),
-                            fontSize: 12.5,
+                    ),
+                  )
+                : _mode == 'empty'
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.menu_book_rounded,
+                                size: 56,
+                                color: Color(0xFF1D63ED),
+                              ),
+                              const SizedBox(height: 14),
+                              const Text(
+                                'Read PDF & Word Documents in FormReady',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
+                              const SizedBox(height: 8),
+                              const Text(
+                                'Open PDF, DOCX, DOC, TXT, or CSV files directly inside the app without needing external reader apps.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: Color(0xFF475569)),
+                              ),
+                              const SizedBox(height: 20),
+                              FilledButton.icon(
+                                onPressed: _openDocument,
+                                icon: const Icon(Icons.file_open_rounded),
+                                label: const Text('Choose Document to Read'),
+                              ),
+                            ],
                           ),
                         ),
-                      ],
-                      if (_textPreview != null) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          _textPreview!,
-                          style: const TextStyle(fontSize: 13.5, height: 1.4),
-                        ),
-                      ],
-                    ],
-                  ),
-                )
-              else
-                const Padding(
-                  padding: EdgeInsets.only(top: 24),
-                  child: Text(
-                    'Pick a PDF, DOC, DOCX, or TXT file from your phone to inspect or share it.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Color(0xFF475569)),
-                  ),
-                ),
-            ],
-          ),
-        ),
+                      )
+                    : _mode == 'pdf' && _selectedFile != null
+                        ? PdfPreview(
+                            build: (format) async => _selectedFile!.readAsBytes(),
+                            allowPrinting: true,
+                            allowSharing: true,
+                            canChangeOrientation: false,
+                            canChangePageFormat: false,
+                            canDebug: false,
+                          )
+                        : Column(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 8,
+                                ),
+                                color: const Color(0xFFF3F6FA),
+                                child: Row(
+                                  children: [
+                                    const Text(
+                                      'Text Size:',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: Slider(
+                                        value: _fontSize,
+                                        min: 12,
+                                        max: 24,
+                                        onChanged: (v) =>
+                                            setState(() => _fontSize = v),
+                                      ),
+                                    ),
+                                    Text('${_fontSize.round()}pt'),
+                                  ],
+                                ),
+                              ),
+                              Expanded(
+                                child: SingleChildScrollView(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    16,
+                                    16,
+                                    16,
+                                    28,
+                                  ),
+                                  child: SelectableText(
+                                    _readableContent,
+                                    style: TextStyle(
+                                      fontSize: _fontSize,
+                                      height: 1.55,
+                                      color: const Color(0xFF0F172A),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
       ),
-      bottomNavigationBar: _filePath == null
+      bottomNavigationBar: _selectedFile == null
           ? null
-          : SafeArea(
-              top: false,
-              minimum: const EdgeInsets.fromLTRB(16, 8, 16, 14),
-              child: OutlinedButton.icon(
-                onPressed: () => Share.shareXFiles([XFile(_filePath!)]),
-                icon: const Icon(Icons.share_rounded),
-                label: const Text('Share File'),
+          : Container(
+              decoration: BoxDecoration(
+                color: Theme.of(context).scaffoldBackgroundColor,
+                border: Border(
+                  top: BorderSide(color: Colors.grey.shade300, width: 1),
+                ),
+              ),
+              child: SafeArea(
+                top: false,
+                minimum: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: _downloadCurrentFile,
+                        icon: const Icon(Icons.download_rounded),
+                        label: const Text('Download'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => Share.shareXFiles(
+                          [XFile(_selectedFile!.path)],
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF1D63ED),
+                          side: const BorderSide(
+                            color: Color(0xFF1D63ED),
+                            width: 1.5,
+                          ),
+                          minimumSize: const Size.fromHeight(48),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        icon: const Icon(Icons.share_rounded),
+                        label: const Text('Share'),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
     );
