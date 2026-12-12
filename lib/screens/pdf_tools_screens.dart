@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -84,7 +85,7 @@ Future<void> _openPdfReader(
   );
 }
 
-class _PdfDocumentReaderPage extends StatelessWidget {
+class _PdfDocumentReaderPage extends StatefulWidget {
   const _PdfDocumentReaderPage({
     required this.title,
     required this.pdfFile,
@@ -94,18 +95,119 @@ class _PdfDocumentReaderPage extends StatelessWidget {
   final File pdfFile;
 
   @override
+  State<_PdfDocumentReaderPage> createState() => _PdfDocumentReaderPageState();
+}
+
+class _PdfDocumentReaderPageState extends State<_PdfDocumentReaderPage> {
+  final TransformationController _zoomController = TransformationController();
+  List<Uint8List> _pages = [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _renderPages();
+  }
+
+  @override
+  void dispose() {
+    _zoomController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _renderPages() async {
+    try {
+      final bytes = await widget.pdfFile.readAsBytes();
+      final rendered = <Uint8List>[];
+      await for (final page in Printing.raster(bytes, dpi: 150)) {
+        rendered.add(await page.toPng());
+      }
+      if (!mounted) return;
+      setState(() {
+        _pages = rendered;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Unable to render PDF: $e';
+        _loading = false;
+      });
+    }
+  }
+
+  void _resetZoom() {
+    _zoomController.value = Matrix4.identity();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(title)),
+      appBar: AppBar(
+        title: Text(widget.title),
+        actions: [
+          if (_pages.isNotEmpty)
+            IconButton(
+              tooltip: 'Reset Zoom',
+              icon: const Icon(Icons.zoom_out_map_rounded),
+              onPressed: _resetZoom,
+            ),
+        ],
+      ),
       body: SafeArea(
-        child: PdfPreview(
-          build: (format) async => pdfFile.readAsBytes(),
-          allowPrinting: true,
-          allowSharing: true,
-          canChangeOrientation: false,
-          canChangePageFormat: false,
-          canDebug: false,
-        ),
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Text(
+                        _error!,
+                        style: const TextStyle(color: Color(0xFFDC2626)),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  )
+                : _pages.isEmpty
+                    ? const Center(child: Text('No pages found in PDF.'))
+                    : InteractiveViewer(
+                        transformationController: _zoomController,
+                        minScale: 1.0,
+                        maxScale: 4.5,
+                        boundaryMargin: const EdgeInsets.all(48),
+                        child: ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(12, 12, 12, 28),
+                          itemCount: _pages.length,
+                          separatorBuilder: (_, __) =>
+                              const SizedBox(height: 12),
+                          itemBuilder: (context, index) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Page ${index + 1} of ${_pages.length} (Pinch to zoom)',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF475569),
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Material(
+                                  elevation: 2,
+                                  color: Colors.white,
+                                  child: Image.memory(
+                                    _pages[index],
+                                    width: double.infinity,
+                                    fit: BoxFit.contain,
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ),
       ),
     );
   }
@@ -252,7 +354,7 @@ class _ImageToPdfScreenState extends State<ImageToPdfScreen> {
         pageFormat: _useLetter ? PdfPageFormat.letter : PdfPageFormat.a4,
         landscape: _landscape,
         fitToPage: true,
-      ) as File;
+      );
       if (!mounted) return;
       setState(() {
         _generatedPdf = pdfFile;
@@ -476,7 +578,7 @@ class _PdfCompressorScreenState extends State<PdfCompressorScreen> {
   int _originalBytes = 0;
   int _levelIndex = 1;
   bool _isCompressing = false;
-  Map? _result;
+  Map<String, dynamic>? _result;
   String? _errorText;
 
   static const _levels = [
@@ -519,7 +621,7 @@ class _PdfCompressorScreenState extends State<PdfCompressorScreen> {
         sourcePdf: _pdfFile!,
         dpi: level['dpi'] as double,
         jpegQuality: level['q'] as int,
-      ) as Map;
+      );
       if (!mounted) return;
       setState(() {
         _result = res;
@@ -723,9 +825,24 @@ class _PdfManagerScreenState extends State<PdfManagerScreen> {
   Set<int>? _parsePageNumbers() {
     if (!_extractMode) return null;
     final pages = <int>{};
-    for (final part in _pagesController.text.split(',')) {
-      final n = int.tryParse(part.trim());
-      if (n != null && n > 0) pages.add(n);
+    for (final rawToken in _pagesController.text.split(',')) {
+      final token = rawToken.trim();
+      if (token.isEmpty) continue;
+      if (token.contains('-')) {
+        final bounds = token.split('-');
+        if (bounds.length == 2) {
+          final start = int.tryParse(bounds[0].trim());
+          final end = int.tryParse(bounds[1].trim());
+          if (start != null && end != null && start > 0 && end >= start) {
+            for (int p = start; p <= end; p++) {
+              pages.add(p);
+            }
+          }
+        }
+      } else {
+        final n = int.tryParse(token);
+        if (n != null && n > 0) pages.add(n);
+      }
     }
     return pages;
   }
@@ -738,7 +855,7 @@ class _PdfManagerScreenState extends State<PdfManagerScreen> {
 
     final pages = _parsePageNumbers();
     if (_extractMode && (pages == null || pages.isEmpty)) {
-      setState(() => _errorText = 'Enter valid page numbers like 1, 2, 4.');
+      setState(() => _errorText = 'Enter valid pages or ranges like 1, 2-4, 6.');
       return;
     }
 
@@ -753,7 +870,7 @@ class _PdfManagerScreenState extends State<PdfManagerScreen> {
         pdfFiles: _pdfs,
         oneBasedPagesToKeep: pages,
         actionLabel: _extractMode ? 'Extracted' : 'Merged',
-      ) as File;
+      );
       if (!mounted) return;
       setState(() {
         _outputPdf = out;
@@ -826,7 +943,7 @@ class _PdfManagerScreenState extends State<PdfManagerScreen> {
                   controller: _pagesController,
                   keyboardType: TextInputType.text,
                   decoration: const InputDecoration(
-                    labelText: 'Page numbers to keep (e.g. 1, 3, 5)',
+                    labelText: 'Pages or ranges to keep (e.g. 1, 2-4, 6)',
                   ),
                 ),
               ],
