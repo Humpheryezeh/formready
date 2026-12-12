@@ -48,18 +48,32 @@ jobs:
 
       - name: Set Android SDK to 36
         run: |
-          if [ -f "android/app/build.gradle.kts" ]; then
-            sed -i 's/compileSdk[[:space:]]*=.*/compileSdk = 36/' android/app/build.gradle.kts
-            sed -i 's/targetSdk[[:space:]]*=.*/targetSdk = 36/' android/app/build.gradle.kts
-            grep -nE "compileSdk|targetSdk" android/app/build.gradle.kts || true
-          fi
-          if [ -f "android/app/build.gradle" ]; then
-            sed -i 's/compileSdkVersion.*/compileSdkVersion 36/' android/app/build.gradle
-            sed -i 's/compileSdk[[:space:]]*=.*/compileSdk = 36/' android/app/build.gradle
-            sed -i 's/targetSdkVersion.*/targetSdkVersion 36/' android/app/build.gradle
-            sed -i 's/targetSdk[[:space:]]*=.*/targetSdk = 36/' android/app/build.gradle
-            grep -nE "compileSdk|targetSdk" android/app/build.gradle || true
-          fi
+          python3 - <<'EOF'
+          import re
+          from pathlib import Path
+
+          app_gradle = Path("android/app/build.gradle.kts")
+          if app_gradle.exists():
+              text = app_gradle.read_text()
+              text = re.sub(r'compileSdk\s*=\s*[^\r\n]+', 'compileSdk = 36', text)
+              text = re.sub(r'targetSdk\s*=\s*[^\r\n]+', 'targetSdk = 36', text)
+              app_gradle.write_text(text)
+
+          gradle_props = Path("android/gradle.properties")
+          if gradle_props.exists():
+              props = gradle_props.read_text()
+              if "flutter.compileSdkVersion=" in props:
+                  props = re.sub(r'flutter\.compileSdkVersion=.*', 'flutter.compileSdkVersion=36', props)
+              else:
+                  props += "\nflutter.compileSdkVersion=36\n"
+              if "flutter.targetSdkVersion=" in props:
+                  props = re.sub(r'flutter\.targetSdkVersion=.*', 'flutter.targetSdkVersion=36', props)
+              else:
+                  props += "flutter.targetSdkVersion=36\n"
+              gradle_props.write_text(props)
+          EOF
+          grep -nE "compileSdk|targetSdk" android/app/build.gradle.kts || true
+          grep -nE "compileSdkVersion|targetSdkVersion" android/gradle.properties || true
 
       - name: Build test APK
         run: flutter build apk --release --no-shrink
