@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:formready/screens/image_tools_screens.dart';
 import 'package:formready/screens/pdf_tools_screens.dart';
 import 'package:formready/services/formready_engine.dart';
@@ -167,9 +168,13 @@ class FormReadyMainShell extends StatefulWidget {
 }
 
 class _FormReadyMainShellState extends State<FormReadyMainShell> {
+  static const MethodChannel _incomingChannel =
+      MethodChannel('com.formready.formready/incoming_file');
+
   int _selectedTab = 0;
   String _searchText = '';
   List<ProcessedRecord> _history = [];
+  String? _lastOpenedIncomingPath;
 
   static const _tools = [
     _ToolMeta(
@@ -234,6 +239,45 @@ class _FormReadyMainShellState extends State<FormReadyMainShell> {
   void initState() {
     super.initState();
     _refreshHistory();
+    _initIncomingIntentChannel();
+  }
+
+  Future<void> _initIncomingIntentChannel() async {
+    _incomingChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onNewIncomingFile' && call.arguments is Map) {
+        final map = Map<String, dynamic>.from(call.arguments as Map);
+        await _openIncomingMap(map);
+      }
+    });
+
+    try {
+      final initial =
+          await _incomingChannel.invokeMethod<dynamic>('getInitialIncomingFile');
+      if (initial is Map) {
+        await _openIncomingMap(Map<String, dynamic>.from(initial));
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _openIncomingMap(Map<String, dynamic> map) async {
+    final path = map['path'] as String?;
+    if (path == null || path.isEmpty) return;
+    if (_lastOpenedIncomingPath == path) return;
+    final file = File(path);
+    if (!await file.exists()) return;
+    final name = (map['name'] as String?) ?? path.split('/').last;
+    _lastOpenedIncomingPath = path;
+
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => DocumentReaderScreen(
+          initialFile: file,
+          initialFileName: name,
+          openedFromDevice: true,
+        ),
+      ),
+    );
   }
 
   Future<void> _refreshHistory() async {
@@ -753,6 +797,8 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
   bool _isLocalOpenedFile = false;
   String _mode = 'empty'; // empty | pdf | text
   List<Uint8List> _pdfPageImages = [];
+  bool _renderingMorePages = false;
+  int _renderToken = 0;
   String _readableContent = '';
   double _fontSize = 15.0;
   bool _loading = false;
@@ -777,6 +823,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
 
   @override
   void dispose() {
+    _renderToken++;
     _zoomController.dispose();
     super.dispose();
   }
@@ -807,11 +854,13 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
     required String fileName,
     required bool fromDevice,
   }) async {
+    final int currentToken = ++_renderToken;
     final lower = fileName.toLowerCase();
     _zoomController.value = Matrix4.identity();
 
     setState(() {
       _loading = true;
+      _renderingMorePages = false;
       _error = null;
       _statusNote = null;
       _selectedFile = file;
@@ -824,15 +873,35 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
     try {
       if (lower.endsWith('.pdf')) {
         final bytes = await file.readAsBytes();
-        final pages = <Uint8List>[];
-        await for (final page in Printing.raster(bytes, dpi: 150)) {
-          pages.add(await page.toPng());
+        if (!mounted || currentToken != _renderToken) return;
+
+        final int fileLen = bytes.length;
+        final double dpi = fileLen > 15 * 1024 * 1024
+            ? 100.0
+            : (fileLen > 5 * 1024 * 1024 ? 115.0 : 140.0);
+
+        bool firstPageShown = false;
+        await for (final page in Printing.raster(bytes, dpi: dpi)) {
+          if (!mounted || currentToken != _renderToken) return;
+          final png = await page.toPng();
+          if (!mounted || currentToken != _renderToken) return;
+
+          setState(() {
+            _pdfPageImages.add(png);
+            if (!firstPageShown) {
+              firstPageShown = true;
+              _mode = 'pdf';
+              _loading = false;
+              _renderingMorePages = true;
+            }
+          });
         }
-        if (!mounted) return;
+
+        if (!mounted || currentToken != _renderToken) return;
         setState(() {
           _mode = 'pdf';
-          _pdfPageImages = pages;
           _loading = false;
+          _renderingMorePages = false;
         });
         return;
       }
@@ -840,7 +909,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
       if (lower.endsWith('.docx')) {
         final bytes = await file.readAsBytes();
         final extracted = _extractDocxText(bytes);
-        if (!mounted) return;
+        if (!mounted || currentToken != _renderToken) return;
         setState(() {
           _mode = 'text';
           _readableContent = extracted.isEmpty
@@ -874,16 +943,17 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
         }
       }
 
-      if (!mounted) return;
+      if (!mounted || currentToken != _renderToken) return;
       setState(() {
         _mode = 'text';
         _readableContent = text;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || currentToken != _renderToken) return;
       setState(() {
         _loading = false;
+        _renderingMorePages = false;
         _error = 'Unable to open document: $e';
       });
     }
@@ -918,13 +988,47 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
     return paragraphs.join('\n\n');
   }
 
-  Future<void> _saveGeneratedOrCopy() async {
+  Future<void> _printCurrentDocument() async {
+    if (_selectedFile == null) return;
+    if (!await _selectedFile!.exists()) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('File was not found on device.')),
+      );
+      return;
+    }
+
+    final bytes = await _selectedFile!.readAsBytes();
+    final name = _fileName ?? 'FormReady_Document';
+
+    if (name.toLowerCase().endsWith('.pdf')) {
+      await Printing.layoutPdf(
+        name: name,
+        onLayout: (_) async => bytes,
+      );
+      return;
+    }
+
+    final textToPrint =
+        _readableContent.isNotEmpty ? _readableContent : utf8.decode(bytes, allowMalformed: true);
+    await Printing.layoutPdf(
+      name: name,
+      onLayout: (format) async {
+        return Printing.convertHtml(
+          format: format,
+          html: '<pre style="white-space:pre-wrap;font-family:sans-serif;font-size:13px;">${const HtmlEscape().convert(textToPrint)}</pre>',
+        );
+      },
+    );
+  }
+
+  Future<void> _downloadGeneratedFile() async {
     if (_selectedFile == null || _fileName == null) return;
     final bytes = await _selectedFile!.readAsBytes();
     final ext =
         _fileName!.contains('.') ? _fileName!.split('.').last.toLowerCase() : null;
     final saved = await FilePicker.platform.saveFile(
-      dialogTitle: _isLocalOpenedFile ? 'Save Copy' : 'Download File',
+      dialogTitle: 'Download File',
       fileName: _fileName!,
       bytes: bytes,
       type: ext != null ? FileType.custom : FileType.any,
@@ -932,11 +1036,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
     );
     if (saved != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            _isLocalOpenedFile ? 'Saved copy: $_fileName' : 'Downloaded: $_fileName',
-          ),
-        ),
+        SnackBar(content: Text('Downloaded: $_fileName')),
       );
     }
   }
@@ -951,9 +1051,15 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
       appBar: AppBar(
         title: Text(_fileName ?? 'PDF & Doc Reader'),
         actions: [
+          if (_selectedFile != null)
+            IconButton(
+              tooltip: 'Print',
+              icon: const Icon(Icons.print_rounded),
+              onPressed: _printCurrentDocument,
+            ),
           if (_mode == 'pdf' && _pdfPageImages.isNotEmpty)
             IconButton(
-              tooltip: 'Reset Zoom',
+              tooltip: 'Minimize / Reset Zoom',
               icon: const Icon(Icons.zoom_out_map_rounded),
               onPressed: _resetZoom,
             ),
@@ -1001,7 +1107,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                               ),
                               const SizedBox(height: 8),
                               const Text(
-                                'Pinch to zoom PDF pages or read DOCX and TXT files directly on your phone.',
+                                'Use two fingers to zoom/expand or minimize PDF pages, or read DOCX and TXT files directly on your phone.',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(color: Color(0xFF475569)),
                               ),
@@ -1018,48 +1124,86 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                     : _mode == 'pdf'
                         ? _pdfPageImages.isEmpty
                             ? const Center(child: Text('No pages found in PDF.'))
-                            : InteractiveViewer(
-                                transformationController: _zoomController,
-                                minScale: 1.0,
-                                maxScale: 4.5,
-                                boundaryMargin: const EdgeInsets.all(48),
-                                child: ListView.separated(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    12,
-                                    12,
-                                    12,
-                                    28,
+                            : Column(
+                                children: [
+                                  if (_renderingMorePages)
+                                    Container(
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 6,
+                                      ),
+                                      color: const Color(0xFFEFF6FF),
+                                      child: Row(
+                                        children: [
+                                          const SizedBox(
+                                            width: 14,
+                                            height: 14,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Text(
+                                              'Loading remaining pages (${_pdfPageImages.length} ready)...',
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                color: Color(0xFF1E3A8A),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  Expanded(
+                                    child: InteractiveViewer(
+                                      transformationController: _zoomController,
+                                      panEnabled: true,
+                                      scaleEnabled: true,
+                                      minScale: 1.0,
+                                      maxScale: 5.0,
+                                      boundaryMargin: const EdgeInsets.all(64),
+                                      child: ListView.separated(
+                                        padding: const EdgeInsets.fromLTRB(
+                                          12,
+                                          12,
+                                          12,
+                                          28,
+                                        ),
+                                        itemCount: _pdfPageImages.length,
+                                        separatorBuilder: (_, __) =>
+                                            const SizedBox(height: 12),
+                                        itemBuilder: (context, index) {
+                                          return Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                'Page ${index + 1} • Two fingers to zoom or minimize',
+                                                style: const TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: Color(0xFF475569),
+                                                ),
+                                              ),
+                                              const SizedBox(height: 6),
+                                              Material(
+                                                elevation: 2,
+                                                color: Colors.white,
+                                                child: Image.memory(
+                                                  _pdfPageImages[index],
+                                                  width: double.infinity,
+                                                  fit: BoxFit.contain,
+                                                ),
+                                              ),
+                                            ],
+                                          );
+                                        },
+                                      ),
+                                    ),
                                   ),
-                                  itemCount: _pdfPageImages.length,
-                                  separatorBuilder: (_, __) =>
-                                      const SizedBox(height: 12),
-                                  itemBuilder: (context, index) {
-                                    return Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          'Page ${index + 1} of ${_pdfPageImages.length} (Pinch to zoom)',
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w600,
-                                            color: Color(0xFF475569),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 6),
-                                        Material(
-                                          elevation: 2,
-                                          color: Colors.white,
-                                          child: Image.memory(
-                                            _pdfPageImages[index],
-                                            width: double.infinity,
-                                            fit: BoxFit.contain,
-                                          ),
-                                        ),
-                                      ],
-                                    );
-                                  },
-                                ),
+                                ],
                               )
                         : Column(
                             children: [
@@ -1145,7 +1289,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                     if (!_isLocalOpenedFile) ...[
                       Expanded(
                         child: OutlinedButton.icon(
-                          onPressed: _saveGeneratedOrCopy,
+                          onPressed: _downloadGeneratedFile,
                           style: OutlinedButton.styleFrom(
                             foregroundColor: const Color(0xFF0B2545),
                             side: const BorderSide(
