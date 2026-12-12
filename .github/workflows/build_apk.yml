@@ -48,32 +48,42 @@ jobs:
 
       - name: Set Android SDK to 36
         run: |
+          git checkout -- android/build.gradle.kts 2>/dev/null || true
           python3 - <<'EOF'
           import re
           from pathlib import Path
 
-          for rel in ["android/app/build.gradle.kts", "android/app/build.gradle"]:
-              p = Path(rel)
-              if p.exists():
-                  text = p.read_text()
-                  text = re.sub(r'(compileSdk(?:Version)?)\s*=?\s*[^\r\n]+', r'\1 = 36' if '.kts' in rel else r'\1 36', text)
-                  text = re.sub(r'(targetSdk(?:Version)?)\s*=?\s*[^\r\n]+', r'\1 = 36' if '.kts' in rel else r'\1 36', text)
-                  p.write_text(text)
+          app_gradle = Path("android/app/build.gradle.kts")
+          if app_gradle.exists():
+              text = app_gradle.read_text()
+              text = re.sub(r'(?m)^(\s*)compileSdk\s*=\s*[^\r\n]+', r'\1compileSdk = 36', text)
+              text = re.sub(r'(?m)^(\s*)targetSdk\s*=\s*[^\r\n]+', r'\1targetSdk = 36', text)
+              app_gradle.write_text(text)
 
-          props_path = Path("android/gradle.properties")
-          if props_path.exists():
-              props = props_path.read_text()
-              for key in ["flutter.compileSdkVersion", "flutter.targetSdkVersion"]:
-                  if re.search(rf'^{re.escape(key)}\s*=', props, flags=re.M):
-                      props = re.sub(rf'^{re.escape(key)}\s*=.*$', f'{key}=36', props, flags=re.M)
-                  else:
-                      props += f"\n{key}=36\n"
-              props_path.write_text(props)
+          root_gradle = Path("android/build.gradle.kts")
+          if root_gradle.exists():
+              rtext = root_gradle.read_text()
+              marker = "// FORCE_SDK_36_PROJECTS_EVALUATED"
+              if marker not in rtext:
+                  snippet = """
+          // FORCE_SDK_36_PROJECTS_EVALUATED
+          gradle.projectsEvaluated {
+              subprojects {
+                  extensions.findByName("android")?.let { ext ->
+                      try {
+                          ext.javaClass.getMethod("compileSdk", Int::class.javaPrimitiveType).invoke(ext, 36)
+                      } catch (_: Exception) {
+                          try {
+                              ext.javaClass.getMethod("setCompileSdkVersion", Int::class.javaPrimitiveType).invoke(ext, 36)
+                          } catch (_: Exception) {}
+                      }
+                  }
+              }
+          }
+          """
+                  root_gradle.write_text(rtext + "\n" + snippet)
           EOF
-          echo "=== android/app/build.gradle.kts ==="
-          cat android/app/build.gradle.kts 2>/dev/null || true
-          echo "=== android/gradle.properties ==="
-          grep -nE "compileSdk|targetSdk" android/gradle.properties 2>/dev/null || true
+          grep -nE "compileSdk|targetSdk" android/app/build.gradle.kts || true
 
       - name: Build test APK
         run: |
