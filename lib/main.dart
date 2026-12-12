@@ -10,6 +10,7 @@ import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:formready/screens/image_tools_screens.dart';
 import 'package:formready/screens/pdf_tools_screens.dart';
 import 'package:formready/services/formready_engine.dart';
+import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:xml/xml.dart';
@@ -963,7 +964,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
         .replaceAll("'", '&apos;');
   }
 
-  List<int> _buildDocxBytes(String plainText) {
+  List<int>? _buildDocxBytes(String plainText) {
     final lines = plainText.split(RegExp(r'\r?\n'));
     final paragraphsXml = lines.map((line) {
       return '<w:p><w:r><w:t xml:space="preserve">${_escapeXml(line)}</w:t></w:r></w:p>';
@@ -1034,7 +1035,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
     try {
       List<int> bytesToWrite;
       if (lower.endsWith('.docx')) {
-        bytesToWrite = _buildDocxBytes(updatedText);
+        bytesToWrite = _buildDocxBytes(updatedText) ?? <int>[];
       } else {
         bytesToWrite = utf8.encode(updatedText);
       }
@@ -1159,7 +1160,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
       } else if (ext == 'pdf') {
         bytesToSave = await _buildPdfBytesFromText(currentText);
       } else if (ext == 'docx') {
-        bytesToSave = Uint8List.fromList(_buildDocxBytes(currentText));
+        bytesToSave = Uint8List.fromList(_buildDocxBytes(currentText) ?? <int>[]);
       } else {
         bytesToSave = Uint8List.fromList(utf8.encode(currentText));
       }
