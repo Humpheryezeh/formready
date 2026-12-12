@@ -76,7 +76,18 @@ jobs:
           grep -nE "compileSdkVersion|targetSdkVersion" android/gradle.properties || true
 
       - name: Build test APK
-        run: flutter build apk --release --no-shrink
+        run: |
+          for attempt in 1 2 3 4; do
+            echo "APK build attempt $attempt..."
+            if flutter build apk --release --no-shrink; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 4 ]; then
+              echo "Attempt $attempt failed; waiting 25s before retry..."
+              sleep 25
+            fi
+          done
+          exit 1
 
       - name: Upload APK for phone download
         uses: actions/upload-artifact@v4
