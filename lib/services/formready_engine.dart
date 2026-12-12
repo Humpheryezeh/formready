@@ -32,7 +32,7 @@ class ProcessedRecord {
   final String createdAtIso;
   final String note;
 
-  Map toJson() => {
+  Map<String, dynamic> toJson() => {
         'id': id,
         'toolName': toolName,
         'fileName': fileName,
@@ -43,7 +43,7 @@ class ProcessedRecord {
         'note': note,
       };
 
-  factory ProcessedRecord.fromJson(Map json) {
+  factory ProcessedRecord.fromJson(Map<String, dynamic> json) {
     return ProcessedRecord(
       id: json['id'] as String? ?? '',
       toolName: json['toolName'] as String? ?? 'Tool',
@@ -101,7 +101,7 @@ class FormReadyEngine {
     return '${mb.toStringAsFixed(2)} MB';
   }
 
-  static Future getOutputDirectory() async {
+  static Future<Directory> getOutputDirectory() async {
     final base = await getApplicationDocumentsDirectory();
     final dir = Directory('${base.path}/formready_outputs');
     if (!await dir.exists()) {
@@ -110,7 +110,7 @@ class FormReadyEngine {
     return dir;
   }
 
-  static Future getTempWorkDirectory() async {
+  static Future<Directory> getTempWorkDirectory() async {
     final temp = await getTemporaryDirectory();
     final dir = Directory('${temp.path}/formready_work');
     if (!await dir.exists()) {
@@ -119,7 +119,7 @@ class FormReadyEngine {
     return dir;
   }
 
-  static Future clearTempFiles() async {
+  static Future<void> clearTempFiles() async {
     final dir = await getTempWorkDirectory();
     if (await dir.exists()) {
       await for (final entity in dir.list()) {
@@ -130,34 +130,44 @@ class FormReadyEngine {
     }
   }
 
-  static Future loadHistory() async {
+  static Future<List<ProcessedRecord>> loadHistory() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getStringList(_historyKey) ?? [];
     final records = <ProcessedRecord>[];
     for (final item in raw) {
       try {
         records.add(
-          ProcessedRecord.fromJson(jsonDecode(item) as Map),
+          ProcessedRecord.fromJson(
+            Map<String, dynamic>.from(jsonDecode(item) as Map),
+          ),
         );
       } catch (_) {}
     }
     return records;
   }
 
-  static Future saveHistoryRecord(ProcessedRecord record) async {
+  static Future<void> saveHistoryRecord(ProcessedRecord record) async {
     final prefs = await SharedPreferences.getInstance();
-    final current = await loadHistory() as List<ProcessedRecord>;
+    final current = await loadHistory();
     current.insert(0, record);
     final trimmed = current.take(50).map((e) => jsonEncode(e.toJson())).toList();
     await prefs.setStringList(_historyKey, trimmed);
   }
 
-  static Future clearHistory() async {
+  static Future<void> deleteHistoryRecord(String id) async {
+    final prefs = await SharedPreferences.getInstance();
+    final current = await loadHistory();
+    current.removeWhere((item) => item.id == id);
+    final encoded = current.map((e) => jsonEncode(e.toJson())).toList();
+    await prefs.setStringList(_historyKey, encoded);
+  }
+
+  static Future<void> clearHistory() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_historyKey);
   }
 
-  static Future compressImageToTarget({
+  static Future<ImageCompressionResult> compressImageToTarget({
     required File sourceFile,
     required int targetKb,
     required bool keepPngIfPossible,
@@ -235,7 +245,7 @@ class FormReadyEngine {
     final finalW = finalDecoded?.width ?? currentWidth;
     final finalH = finalDecoded?.height ?? currentHeight;
 
-    final outDir = await getOutputDirectory() as Directory;
+    final outDir = await getOutputDirectory();
     final ext = keepPngIfPossible ? 'png' : 'jpg';
     final fileName =
         'FormReady_${targetKb}KB_${DateTime.now().millisecondsSinceEpoch}.$ext';
@@ -276,7 +286,7 @@ class FormReadyEngine {
     );
   }
 
-  static Future processPassportPhoto({
+  static Future<ImageCompressionResult> processPassportPhoto({
     required File sourceFile,
     required int targetWidthPx,
     required int targetHeightPx,
@@ -304,7 +314,7 @@ class FormReadyEngine {
       throw Exception('Failed to crop and resize photograph.');
     }
 
-    final tempDir = await getTempWorkDirectory() as Directory;
+    final tempDir = await getTempWorkDirectory();
     final tempCropped = File(
       '${tempDir.path}/passport_crop_${DateTime.now().millisecondsSinceEpoch}.jpg',
     );
@@ -314,9 +324,9 @@ class FormReadyEngine {
       sourceFile: tempCropped,
       targetKb: maxKb,
       keepPngIfPossible: false,
-    ) as ImageCompressionResult;
+    );
 
-    final outDir = await getOutputDirectory() as Directory;
+    final outDir = await getOutputDirectory();
     final finalName =
         'Passport_${targetWidthPx}x${targetHeightPx}_${DateTime.now().millisecondsSinceEpoch}.jpg';
     final finalFile = await result.outputFile.copy('${outDir.path}/$finalName');
@@ -348,7 +358,7 @@ class FormReadyEngine {
     );
   }
 
-  static Future processSignature({
+  static Future<ImageCompressionResult> processSignature({
     required File sourceFile,
     required int targetWidthPx,
     required double contrast,
@@ -376,7 +386,7 @@ class FormReadyEngine {
       throw Exception('Could not process signature image.');
     }
 
-    final tempDir = await getTempWorkDirectory() as Directory;
+    final tempDir = await getTempWorkDirectory();
     final ext = exportAsPng ? 'png' : 'jpg';
     final tempFile = File(
       '${tempDir.path}/sig_work_${DateTime.now().millisecondsSinceEpoch}.$ext',
@@ -387,9 +397,9 @@ class FormReadyEngine {
       sourceFile: tempFile,
       targetKb: targetKb,
       keepPngIfPossible: exportAsPng,
-    ) as ImageCompressionResult;
+    );
 
-    final outDir = await getOutputDirectory() as Directory;
+    final outDir = await getOutputDirectory();
     final fileName =
         'Signature_${DateTime.now().millisecondsSinceEpoch}.$ext';
     final finalFile = await compressed.outputFile.copy('${outDir.path}/$fileName');
@@ -421,7 +431,7 @@ class FormReadyEngine {
     );
   }
 
-  static Future createPdfFromImages({
+  static Future<File> createPdfFromImages({
     required List<File> imageFiles,
     required PdfPageFormat pageFormat,
     required bool landscape,
@@ -456,7 +466,7 @@ class FormReadyEngine {
     }
 
     final pdfBytes = await doc.save();
-    final outDir = await getOutputDirectory() as Directory;
+    final outDir = await getOutputDirectory();
     final fileName =
         'FormReady_Doc_${DateTime.now().millisecondsSinceEpoch}.pdf';
     final outFile = File('${outDir.path}/$fileName');
@@ -478,7 +488,7 @@ class FormReadyEngine {
     return outFile;
   }
 
-  static Future compressPdf({
+  static Future> compressPdf({
     required File sourcePdf,
     required double dpi,
     required int jpegQuality,
@@ -524,7 +534,7 @@ class FormReadyEngine {
       throw Exception('Compressed PDF failed validation check.');
     }
 
-    final outDir = await getOutputDirectory() as Directory;
+    final outDir = await getOutputDirectory();
     final fileName =
         'FormReady_Compressed_${DateTime.now().millisecondsSinceEpoch}.pdf';
     final outFile = File('${outDir.path}/$fileName');
@@ -557,7 +567,7 @@ class FormReadyEngine {
     };
   }
 
-  static Future mergeOrExtractPdfs({
+  static Future<File> mergeOrExtractPdfs({
     required List<File> pdfFiles,
     Set<int>? oneBasedPagesToKeep,
     required String actionLabel,
@@ -604,7 +614,7 @@ class FormReadyEngine {
     }
 
     final savedBytes = await doc.save();
-    final outDir = await getOutputDirectory() as Directory;
+    final outDir = await getOutputDirectory();
     final fileName =
         'FormReady_${actionLabel}_${DateTime.now().millisecondsSinceEpoch}.pdf';
     final outFile = File('${outDir.path}/$fileName');
