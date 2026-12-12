@@ -4,8 +4,6 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_pdfview/flutter_pdfview.dart';
@@ -799,7 +797,7 @@ class DocumentReaderScreen extends StatefulWidget {
 }
 
 class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
-  final TransformationController _bodyZoomController = TransformationController();
+  final TransformationController _textZoomController = TransformationController();
 
   File? _selectedFile;
   String? _fileName;
@@ -828,7 +826,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
 
   @override
   void dispose() {
-    _bodyZoomController.dispose();
+    _textZoomController.dispose();
     super.dispose();
   }
 
@@ -859,7 +857,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
     required bool fromDevice,
   }) {
     final lower = fileName.toLowerCase();
-    _bodyZoomController.value = Matrix4.identity();
+    _textZoomController.value = Matrix4.identity();
     setState(() {
       _error = null;
       _statusNote = null;
@@ -1089,58 +1087,36 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                     ),
                   )
                 : _mode == 'pdf' && _selectedFile != null
-                    ? LayoutBuilder(
-                        builder: (context, constraints) {
-                          return InteractiveViewer(
-                            transformationController: _bodyZoomController,
-                            constrained: true,
-                            panEnabled: true,
-                            scaleEnabled: true,
-                            minScale: 1.0,
-                            maxScale: 5.0,
-                            child: SizedBox(
-                              width: constraints.maxWidth,
-                              height: constraints.maxHeight,
-                              child: PDFView(
-                                key: ValueKey(_selectedFile!.path),
-                                filePath: _selectedFile!.path,
-                                initialDpi: 200,
-                                enableSwipe: true,
-                                swipeHorizontal: false,
-                                autoSpacing: true,
-                                pageFling: false,
-                                fitPolicy: FitPolicy.WIDTH,
-                                gestureRecognizers: {
-                                  Factory<OneSequenceGestureRecognizer>(
-                                    () => EagerGestureRecognizer(),
-                                  ),
-                                },
-                                onRender: (pages) {
-                                  if (!mounted) return;
-                                  setState(() => _totalPages = pages ?? 0);
-                                },
-                                onPageChanged: (page, total) {
-                                  if (!mounted) return;
-                                  setState(() {
-                                    _currentPage = page ?? 0;
-                                    if (total != null) _totalPages = total;
-                                  });
-                                },
-                                onError: (err) {
-                                  if (!mounted) return;
-                                  setState(
-                                    () => _error = 'Unable to open PDF: $err',
-                                  );
-                                },
-                              ),
-                            ),
+                    ? PDFView(
+                        key: ValueKey(_selectedFile!.path),
+                        filePath: _selectedFile!.path,
+                        enableSwipe: true,
+                        swipeHorizontal: false,
+                        autoSpacing: true,
+                        pageFling: false,
+                        fitPolicy: FitPolicy.WIDTH,
+                        onRender: (pages) {
+                          if (!mounted) return;
+                          setState(() => _totalPages = pages ?? 0);
+                        },
+                        onPageChanged: (page, total) {
+                          if (!mounted) return;
+                          setState(() {
+                            _currentPage = page ?? 0;
+                            if (total != null) _totalPages = total;
+                          });
+                        },
+                        onError: (err) {
+                          if (!mounted) return;
+                          setState(
+                            () => _error = 'Unable to open PDF: $err',
                           );
                         },
                       )
                     : LayoutBuilder(
                         builder: (context, constraints) {
                           return InteractiveViewer(
-                            transformationController: _bodyZoomController,
+                            transformationController: _textZoomController,
                             constrained: true,
                             panEnabled: true,
                             scaleEnabled: true,
