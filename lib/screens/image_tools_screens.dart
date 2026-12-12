@@ -21,10 +21,7 @@ Future<void> _downloadFileToDevice(
 
   final lowerPath = file.path.toLowerCase();
   final ext = lowerPath.endsWith('.png') ? 'png' : 'jpg';
-  final suggestedName = '${defaultBaseName}_$ext.$ext'.replaceAll(
-    '_${ext}_$ext',
-    '_$ext',
-  );
+  final suggestedName = '$defaultBaseName.$ext';
 
   try {
     final bytes = await file.readAsBytes();
@@ -150,7 +147,7 @@ class _ImageCompressorScreenState extends State<ImageCompressorScreen> {
   bool _useCustomKb = false;
   bool _keepPng = false;
   bool _isProcessing = false;
-  dynamic _result;
+  ImageCompressionResult? _result;
   String? _errorText;
 
   @override
@@ -224,7 +221,7 @@ class _ImageCompressorScreenState extends State<ImageCompressorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final File? outputFile = _result?.outputFile as File?;
+    final File? outputFile = _result?.outputFile;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Image Compressor')),
@@ -331,16 +328,16 @@ class _ImageCompressorScreenState extends State<ImageCompressorScreen> {
             if (_result != null && outputFile != null) ...[
               const SizedBox(height: 20),
               _StatusBanner(
-                text: _result!.message as String,
-                isSuccess: _result!.targetReached as bool,
+                text: _result!.message,
+                isSuccess: _result!.targetReached,
               ),
               const SizedBox(height: 12),
               _PreviewCard(
                 title:
                     'Compressed Output (${_result!.width}x${_result!.height}px)',
                 subtitle:
-                    '${FormReadyEngine.formatBytes(_result!.outputBytes as int)} '
-                    '(-${(_result!.reductionPercent as double).toStringAsFixed(1)}%)',
+                    '${FormReadyEngine.formatBytes(_result!.outputBytes)} '
+                    '(-${_result!.reductionPercent.toStringAsFixed(1)}%)',
                 file: outputFile,
               ),
             ],
@@ -398,7 +395,7 @@ class _PassportPhotoStudioScreenState extends State<PassportPhotoStudioScreen> {
   double _offsetX = 0.0;
   double _offsetY = 0.0;
   bool _isProcessing = false;
-  dynamic _result;
+  ImageCompressionResult? _result;
   String? _errorText;
 
   @override
@@ -470,7 +467,7 @@ class _PassportPhotoStudioScreenState extends State<PassportPhotoStudioScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final File? outputFile = _result?.outputFile as File?;
+    final File? outputFile = _result?.outputFile;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Passport Photo Studio')),
@@ -598,15 +595,14 @@ class _PassportPhotoStudioScreenState extends State<PassportPhotoStudioScreen> {
             if (_result != null && outputFile != null) ...[
               const SizedBox(height: 20),
               _StatusBanner(
-                text: _result!.message as String,
-                isSuccess: _result!.targetReached as bool,
+                text: _result!.message,
+                isSuccess: _result!.targetReached,
               ),
               const SizedBox(height: 12),
               _PreviewCard(
                 title:
                     'Final Passport Photo (${_result!.width}x${_result!.height}px)',
-                subtitle:
-                    FormReadyEngine.formatBytes(_result!.outputBytes as int),
+                subtitle: FormReadyEngine.formatBytes(_result!.outputBytes),
                 file: outputFile,
               ),
             ],
@@ -652,7 +648,7 @@ class _SignatureEditorScreenState extends State<SignatureEditorScreen> {
   bool _highContrastInk = true;
   bool _exportAsPng = false;
   bool _isProcessing = false;
-  dynamic _result;
+  ImageCompressionResult? _result;
   String? _errorText;
 
   @override
@@ -712,7 +708,7 @@ class _SignatureEditorScreenState extends State<SignatureEditorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final File? outputFile = _result?.outputFile as File?;
+    final File? outputFile = _result?.outputFile;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Signature Editor')),
@@ -798,14 +794,13 @@ class _SignatureEditorScreenState extends State<SignatureEditorScreen> {
             if (_result != null && outputFile != null) ...[
               const SizedBox(height: 20),
               _StatusBanner(
-                text: _result!.message as String,
-                isSuccess: _result!.targetReached as bool,
+                text: _result!.message,
+                isSuccess: _result!.targetReached,
               ),
               const SizedBox(height: 12),
               _PreviewCard(
                 title: 'Prepared Signature',
-                subtitle:
-                    FormReadyEngine.formatBytes(_result!.outputBytes as int),
+                subtitle: FormReadyEngine.formatBytes(_result!.outputBytes),
                 file: outputFile,
               ),
             ],
