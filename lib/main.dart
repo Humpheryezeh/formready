@@ -10,7 +10,6 @@ import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:formready/screens/image_tools_screens.dart';
 import 'package:formready/screens/pdf_tools_screens.dart';
 import 'package:formready/services/formready_engine.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:xml/xml.dart';
@@ -803,7 +802,6 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
 
   File? _selectedFile;
   String? _fileName;
-  bool _isLocalOpenedFile = false;
   String _mode = 'empty'; // empty | pdf | text
   String _readableContent = '';
   bool _isEditing = false;
@@ -869,7 +867,6 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
       _statusNote = null;
       _selectedFile = file;
       _fileName = fileName;
-      _isLocalOpenedFile = fromDevice;
       _readableContent = '';
       _isEditing = false;
       _totalPages = 0;
@@ -1010,8 +1007,9 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
   }
 
   Future<Uint8List> _buildPdfBytesFromText(String text) async {
+    final pageFormat = PdfPageFormat.a4.copyWith(marginAll: 36);
     return Printing.convertHtml(
-      format: const PdfPageFormat(595.28, 841.89, marginAll: 36),
+      format: pageFormat,
       html:
           '<pre style="white-space:pre-wrap;font-family:sans-serif;font-size:12px;line-height:1.5;color:#0F172A;">${const HtmlEscape().convert(text)}</pre>',
     );
@@ -1043,17 +1041,6 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
       }
 
       await _selectedFile!.writeAsBytes(bytesToWrite, flush: true);
-
-      final dir = await getTemporaryDirectory();
-      final cacheCopy = File('${dir.path}/${_fileName!}');
-      await cacheCopy.writeAsBytes(bytesToWrite, flush: true);
-
-      await FormReadyEngine.recordProcessed(
-        fileName: _fileName!,
-        filePath: cacheCopy.path,
-        toolName: 'Doc Editor',
-        note: 'Saved changes',
-      );
 
       if (!mounted) return;
       setState(() {
@@ -1180,23 +1167,12 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
         bytesToSave = Uint8List.fromList(utf8.encode(currentText));
       }
 
-      final dir = await getTemporaryDirectory();
-      final tempOut = File('${dir.path}/$finalName');
-      await tempOut.writeAsBytes(bytesToSave, flush: true);
-
       final savedPath = await FilePicker.platform.saveFile(
         dialogTitle: 'Save As',
         fileName: finalName,
         bytes: bytesToSave,
         type: FileType.custom,
         allowedExtensions: [ext],
-      );
-
-      await FormReadyEngine.recordProcessed(
-        fileName: finalName,
-        filePath: savedPath ?? tempOut.path,
-        toolName: _mode == 'pdf' ? 'PDF Reader' : 'Doc Editor',
-        note: 'Saved copy ($finalName)',
       );
 
       if (!mounted) return;
@@ -1209,7 +1185,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
           content: Text(
             savedPath != null
                 ? 'Saved as $finalName'
-                : 'Prepared copy: $finalName',
+                : 'Save cancelled',
           ),
         ),
       );
