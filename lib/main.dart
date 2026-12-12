@@ -10,6 +10,7 @@ import 'package:flutter_pdfview/flutter_pdfview.dart';
 import 'package:formready/screens/image_tools_screens.dart';
 import 'package:formready/screens/pdf_tools_screens.dart';
 import 'package:formready/services/formready_engine.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:xml/xml.dart';
@@ -798,12 +799,15 @@ class DocumentReaderScreen extends StatefulWidget {
 
 class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
   final TransformationController _textZoomController = TransformationController();
+  final TextEditingController _editController = TextEditingController();
 
   File? _selectedFile;
   String? _fileName;
   bool _isLocalOpenedFile = false;
   String _mode = 'empty'; // empty | pdf | text
   String _readableContent = '';
+  bool _isEditing = false;
+  bool _isSaving = false;
   double _fontSize = 15.0;
   int _totalPages = 0;
   int _currentPage = 0;
@@ -827,6 +831,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
   @override
   void dispose() {
     _textZoomController.dispose();
+    _editController.dispose();
     super.dispose();
   }
 
@@ -858,6 +863,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
   }) {
     final lower = fileName.toLowerCase();
     _textZoomController.value = Matrix4.identity();
+    _editController.clear();
     setState(() {
       _error = null;
       _statusNote = null;
@@ -865,6 +871,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
       _fileName = fileName;
       _isLocalOpenedFile = fromDevice;
       _readableContent = '';
+      _isEditing = false;
       _totalPages = 0;
       _currentPage = 0;
       _mode = lower.endsWith('.pdf') ? 'pdf' : 'text';
@@ -950,6 +957,272 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
     return paragraphs.join('\n\n');
   }
 
+  String _escapeXml(String input) {
+    return input
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&apos;');
+  }
+
+  List<int> _buildDocxBytes(String plainText) {
+    final lines = plainText.split(RegExp(r'\r?\n'));
+    final paragraphsXml = lines.map((line) {
+      return '<w:p><w:r><w:t xml:space="preserve">${_escapeXml(line)}</w:t></w:r></w:p>';
+    }).join();
+
+    final documentXml = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>$paragraphsXml</w:body>
+</w:document>''';
+
+    const contentTypesXml = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>''';
+
+    const relsXml = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>''';
+
+    final archive = Archive()
+      ..addFile(ArchiveFile(
+        '[Content_Types].xml',
+        contentTypesXml.length,
+        utf8.encode(contentTypesXml),
+      ))
+      ..addFile(ArchiveFile(
+        '_rels/.rels',
+        relsXml.length,
+        utf8.encode(relsXml),
+      ))
+      ..addFile(ArchiveFile(
+        'word/document.xml',
+        documentXml.length,
+        utf8.encode(documentXml),
+      ));
+
+    return ZipEncoder().encode(archive);
+  }
+
+  Future<Uint8List> _buildPdfBytesFromText(String text) async {
+    return Printing.convertHtml(
+      format: const PdfPageFormat(595.28, 841.89, marginAll: 36),
+      html:
+          '<pre style="white-space:pre-wrap;font-family:sans-serif;font-size:12px;line-height:1.5;color:#0F172A;">${const HtmlEscape().convert(text)}</pre>',
+    );
+  }
+
+  void _toggleEditMode() {
+    if (_mode != 'text') return;
+    if (!_isEditing) {
+      _editController.text = _readableContent;
+      setState(() => _isEditing = true);
+    } else {
+      setState(() => _isEditing = false);
+    }
+  }
+
+  Future<void> _saveCurrentDocument() async {
+    if (_selectedFile == null || _fileName == null || _isSaving) return;
+    final updatedText =
+        _isEditing ? _editController.text : _readableContent;
+    final lower = _fileName!.toLowerCase();
+
+    setState(() => _isSaving = true);
+    try {
+      List<int> bytesToWrite;
+      if (lower.endsWith('.docx')) {
+        bytesToWrite = _buildDocxBytes(updatedText);
+      } else {
+        bytesToWrite = utf8.encode(updatedText);
+      }
+
+      await _selectedFile!.writeAsBytes(bytesToWrite, flush: true);
+
+      final dir = await getTemporaryDirectory();
+      final cacheCopy = File('${dir.path}/${_fileName!}');
+      await cacheCopy.writeAsBytes(bytesToWrite, flush: true);
+
+      await FormReadyEngine.recordProcessed(
+        fileName: _fileName!,
+        filePath: cacheCopy.path,
+        toolName: 'Doc Editor',
+        note: 'Saved changes',
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _readableContent = updatedText;
+        _isEditing = false;
+        _statusNote = 'Saved to ${_fileName!}';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Saved: $_fileName')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not save file: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
+  Future<void> _saveAsDocument() async {
+    if (_selectedFile == null || _fileName == null || _isSaving) return;
+    final currentText =
+        _isEditing ? _editController.text : _readableContent;
+    final currentLower = _fileName!.toLowerCase();
+
+    final baseName = _fileName!.contains('.')
+        ? _fileName!.substring(0, _fileName!.lastIndexOf('.'))
+        : _fileName!;
+
+    String selectedExt = currentLower.endsWith('.pdf')
+        ? 'pdf'
+        : currentLower.endsWith('.docx')
+            ? 'docx'
+            : 'txt';
+
+    final nameController = TextEditingController(text: '${baseName}_edited');
+
+    final chosen = await showDialog>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              title: const Text('Save As'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextField(
+                    controller: nameController,
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                      labelText: 'File name',
+                    ),
+                  ),
+                  if (_mode == 'text') ...[
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Format',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      children: ['docx', 'txt', 'pdf'].map((ext) {
+                        final active = selectedExt == ext;
+                        return ChoiceChip(
+                          label: Text(ext.toUpperCase()),
+                          selected: active,
+                          onSelected: (_) =>
+                              setDialogState(() => selectedExt = ext),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () {
+                    final clean = nameController.text.trim();
+                    if (clean.isEmpty) return;
+                    Navigator.pop(ctx, {
+                      'name': clean,
+                      'ext': selectedExt,
+                    });
+                  },
+                  child: const Text('Continue'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    nameController.dispose();
+    if (chosen == null || !mounted) return;
+
+    final rawBase = chosen['name']!;
+    final ext = chosen['ext']!;
+    final finalName = rawBase.toLowerCase().endsWith('.$ext')
+        ? rawBase
+        : '$rawBase.$ext';
+
+    setState(() => _isSaving = true);
+    try {
+      Uint8List bytesToSave;
+      if (_mode == 'pdf' && ext == 'pdf') {
+        bytesToSave = await _selectedFile!.readAsBytes();
+      } else if (ext == 'pdf') {
+        bytesToSave = await _buildPdfBytesFromText(currentText);
+      } else if (ext == 'docx') {
+        bytesToSave = Uint8List.fromList(_buildDocxBytes(currentText));
+      } else {
+        bytesToSave = Uint8List.fromList(utf8.encode(currentText));
+      }
+
+      final dir = await getTemporaryDirectory();
+      final tempOut = File('${dir.path}/$finalName');
+      await tempOut.writeAsBytes(bytesToSave, flush: true);
+
+      final savedPath = await FilePicker.platform.saveFile(
+        dialogTitle: 'Save As',
+        fileName: finalName,
+        bytes: bytesToSave,
+        type: FileType.custom,
+        allowedExtensions: [ext],
+      );
+
+      await FormReadyEngine.recordProcessed(
+        fileName: finalName,
+        filePath: savedPath ?? tempOut.path,
+        toolName: _mode == 'pdf' ? 'PDF Reader' : 'Doc Editor',
+        note: 'Saved copy ($finalName)',
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _readableContent = currentText;
+        _isEditing = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            savedPath != null
+                ? 'Saved as $finalName'
+                : 'Prepared copy: $finalName',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Save As failed: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
   Future<void> _printCurrentDocument() async {
     if (_selectedFile == null) return;
     if (!await _selectedFile!.exists()) {
@@ -971,9 +1244,11 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
       return;
     }
 
-    final textToPrint = _readableContent.isNotEmpty
-        ? _readableContent
-        : utf8.decode(bytes, allowMalformed: true);
+    final textToPrint = _isEditing
+        ? _editController.text
+        : (_readableContent.isNotEmpty
+            ? _readableContent
+            : utf8.decode(bytes, allowMalformed: true));
     await Printing.layoutPdf(
       name: name,
       onLayout: (format) async {
@@ -984,25 +1259,6 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
         );
       },
     );
-  }
-
-  Future<void> _downloadGeneratedFile() async {
-    if (_selectedFile == null || _fileName == null) return;
-    final bytes = await _selectedFile!.readAsBytes();
-    final ext =
-        _fileName!.contains('.') ? _fileName!.split('.').last.toLowerCase() : null;
-    final saved = await FilePicker.platform.saveFile(
-      dialogTitle: 'Download File',
-      fileName: _fileName!,
-      bytes: bytes,
-      type: ext != null ? FileType.custom : FileType.any,
-      allowedExtensions: ext != null ? [ext] : null,
-    );
-    if (saved != null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Downloaded: $_fileName')),
-      );
-    }
   }
 
   @override
@@ -1023,6 +1279,14 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                   ),
                 ),
               ),
+            ),
+          if (_mode == 'text' && _selectedFile != null)
+            IconButton(
+              tooltip: _isEditing ? 'View mode' : 'Edit document',
+              icon: Icon(
+                _isEditing ? Icons.visibility_rounded : Icons.edit_rounded,
+              ),
+              onPressed: _toggleEditMode,
             ),
           if (_selectedFile != null)
             IconButton(
@@ -1063,7 +1327,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                           ),
                           const SizedBox(height: 14),
                           const Text(
-                            'Read PDF & Word Documents in FormReady',
+                            'Read & Edit PDF / Word Documents',
                             style: TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.bold,
@@ -1072,7 +1336,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                           ),
                           const SizedBox(height: 8),
                           const Text(
-                            'PDFs open directly by file path with crisp rendering, two-finger pinch zoom, and original page formatting.',
+                            'Open PDFs, DOCX, or TXT files to read, edit text, save, or save as a new copy.',
                             textAlign: TextAlign.center,
                             style: TextStyle(color: Color(0xFF475569)),
                           ),
@@ -1080,7 +1344,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                           FilledButton.icon(
                             onPressed: _pickDocumentFromPhone,
                             icon: const Icon(Icons.file_open_rounded),
-                            label: const Text('Choose Document to Read'),
+                            label: const Text('Choose Document'),
                           ),
                         ],
                       ),
@@ -1113,87 +1377,107 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                           );
                         },
                       )
-                    : LayoutBuilder(
-                        builder: (context, constraints) {
-                          return InteractiveViewer(
-                            transformationController: _textZoomController,
-                            constrained: true,
-                            panEnabled: true,
-                            scaleEnabled: true,
-                            minScale: 1.0,
-                            maxScale: 5.0,
-                            child: SizedBox(
-                              width: constraints.maxWidth,
-                              height: constraints.maxHeight,
-                              child: Column(
+                    : Column(
+                        children: [
+                          if (!_isEditing)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 6,
+                              ),
+                              color: const Color(0xFFF3F6FA),
+                              child: Row(
                                 children: [
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 16,
-                                      vertical: 6,
-                                    ),
-                                    color: const Color(0xFFF3F6FA),
-                                    child: Row(
-                                      children: [
-                                        const Text(
-                                          'Text Size:',
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.w600,
-                                            fontSize: 13,
-                                          ),
-                                        ),
-                                        Expanded(
-                                          child: Slider(
-                                            value: _fontSize,
-                                            min: 12,
-                                            max: 24,
-                                            onChanged: (v) =>
-                                                setState(() => _fontSize = v),
-                                          ),
-                                        ),
-                                        Text('${_fontSize.round()}pt'),
-                                      ],
+                                  const Text(
+                                    'Text Size:',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 13,
                                     ),
                                   ),
-                                  if (_statusNote != null)
-                                    Container(
-                                      width: double.infinity,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 16,
-                                        vertical: 6,
-                                      ),
-                                      color: const Color(0xFFFEF3C7),
-                                      child: Text(
-                                        _statusNote!,
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: Color(0xFF92400E),
-                                        ),
-                                      ),
-                                    ),
                                   Expanded(
-                                    child: SingleChildScrollView(
-                                      padding: const EdgeInsets.fromLTRB(
-                                        16,
-                                        16,
-                                        16,
-                                        24,
-                                      ),
-                                      child: SelectableText(
-                                        _readableContent,
-                                        style: TextStyle(
-                                          fontSize: _fontSize,
-                                          height: 1.55,
-                                          color: const Color(0xFF0F172A),
-                                        ),
-                                      ),
+                                    child: Slider(
+                                      value: _fontSize,
+                                      min: 12,
+                                      max: 24,
+                                      onChanged: (v) =>
+                                          setState(() => _fontSize = v),
                                     ),
                                   ),
+                                  Text('${_fontSize.round()}pt'),
                                 ],
                               ),
                             ),
-                          );
-                        },
+                          if (_statusNote != null)
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 6,
+                              ),
+                              color: const Color(0xFFFEF3C7),
+                              child: Text(
+                                _statusNote!,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xFF92400E),
+                                ),
+                              ),
+                            ),
+                          Expanded(
+                            child: _isEditing
+                                ? Padding(
+                                    padding: const EdgeInsets.all(14),
+                                    child: TextField(
+                                      controller: _editController,
+                                      maxLines: null,
+                                      expands: true,
+                                      textAlignVertical: TextAlignVertical.top,
+                                      style: TextStyle(
+                                        fontSize: _fontSize,
+                                        height: 1.55,
+                                        color: const Color(0xFF0F172A),
+                                      ),
+                                      decoration: const InputDecoration(
+                                        hintText: 'Edit document text here...',
+                                      ),
+                                    ),
+                                  )
+                                : LayoutBuilder(
+                                    builder: (context, constraints) {
+                                      return InteractiveViewer(
+                                        transformationController:
+                                            _textZoomController,
+                                        constrained: true,
+                                        panEnabled: true,
+                                        scaleEnabled: true,
+                                        minScale: 1.0,
+                                        maxScale: 5.0,
+                                        child: SizedBox(
+                                          width: constraints.maxWidth,
+                                          height: constraints.maxHeight,
+                                          child: SingleChildScrollView(
+                                            padding: const EdgeInsets.fromLTRB(
+                                              16,
+                                              16,
+                                              16,
+                                              24,
+                                            ),
+                                            child: SelectableText(
+                                              _readableContent,
+                                              style: TextStyle(
+                                                fontSize: _fontSize,
+                                                height: 1.55,
+                                                color: const Color(0xFF0F172A),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                          ),
+                        ],
                       ),
       ),
       bottomNavigationBar: _selectedFile == null
@@ -1207,20 +1491,22 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
               ),
               child: SafeArea(
                 top: false,
-                minimum: const EdgeInsets.fromLTRB(16, 8, 16, 10),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+                minimum: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 6,
                   children: [
-                    if (!_isLocalOpenedFile) ...[
+                    if (_mode == 'text')
                       OutlinedButton.icon(
-                        onPressed: _downloadGeneratedFile,
+                        onPressed: _isSaving ? null : _saveCurrentDocument,
                         style: OutlinedButton.styleFrom(
                           foregroundColor: const Color(0xFF0B2545),
                           side: const BorderSide(color: Color(0xFFCBD5E1)),
-                          minimumSize: const Size(0, 40),
+                          minimumSize: const Size(0, 38),
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
+                            horizontal: 11,
+                            vertical: 6,
                           ),
                           textStyle: const TextStyle(
                             fontSize: 12.5,
@@ -1230,20 +1516,18 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                             borderRadius: BorderRadius.circular(10),
                           ),
                         ),
-                        icon: const Icon(Icons.download_rounded, size: 17),
-                        label: const Text('Download'),
+                        icon: const Icon(Icons.save_rounded, size: 16),
+                        label: const Text('Save'),
                       ),
-                      const SizedBox(width: 8),
-                    ],
-                    FilledButton.icon(
-                      onPressed: () => Share.shareXFiles(
-                        [XFile(_selectedFile!.path)],
-                      ),
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(0, 40),
+                    OutlinedButton.icon(
+                      onPressed: _isSaving ? null : _saveAsDocument,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF0B2545),
+                        side: const BorderSide(color: Color(0xFFCBD5E1)),
+                        minimumSize: const Size(0, 38),
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 8,
+                          horizontal: 11,
+                          vertical: 6,
                         ),
                         textStyle: const TextStyle(
                           fontSize: 12.5,
@@ -1253,7 +1537,28 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                           borderRadius: BorderRadius.circular(10),
                         ),
                       ),
-                      icon: const Icon(Icons.share_rounded, size: 17),
+                      icon: const Icon(Icons.save_as_rounded, size: 16),
+                      label: const Text('Save As'),
+                    ),
+                    FilledButton.icon(
+                      onPressed: () => Share.shareXFiles(
+                        [XFile(_selectedFile!.path)],
+                      ),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 38),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      icon: const Icon(Icons.share_rounded, size: 16),
                       label: const Text('Share'),
                     ),
                   ],
