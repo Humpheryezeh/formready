@@ -105,6 +105,84 @@ Future<void> _openPdfReader(
   );
 }
 
+class _ZoomablePdfPageTile extends StatefulWidget {
+  const _ZoomablePdfPageTile({
+    required this.pageNumber,
+    required this.totalPages,
+    required this.bytes,
+  });
+
+  final int pageNumber;
+  final int totalPages;
+  final Uint8List bytes;
+
+  @override
+  State<_ZoomablePdfPageTile> createState() => _ZoomablePdfPageTileState();
+}
+
+class _ZoomablePdfPageTileState extends State<_ZoomablePdfPageTile> {
+  final TransformationController _controller = TransformationController();
+  TapDownDetails? _tapDetails;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _toggleZoom() {
+    if (_controller.value != Matrix4.identity()) {
+      _controller.value = Matrix4.identity();
+      return;
+    }
+    final pt = _tapDetails?.localPosition ?? Offset.zero;
+    const scale = 2.2;
+    _controller.value = Matrix4.identity()
+      ..translate(-pt.dx * (scale - 1), -pt.dy * (scale - 1))
+      ..scale(scale);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Page ${widget.pageNumber} • Pinch or double-tap to zoom',
+          style: const TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w500,
+            color: Color(0xFF64748B),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Material(
+          elevation: 1.5,
+          borderRadius: BorderRadius.circular(8),
+          clipBehavior: Clip.antiAlias,
+          color: Colors.white,
+          child: GestureDetector(
+            onTapDown: (d) => _tapDetails = d,
+            onDoubleTap: _toggleZoom,
+            child: InteractiveViewer(
+              transformationController: _controller,
+              panEnabled: true,
+              scaleEnabled: true,
+              minScale: 1.0,
+              maxScale: 5.0,
+              child: Image.memory(
+                widget.bytes,
+                width: double.infinity,
+                fit: BoxFit.contain,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _PdfDocumentReaderPage extends StatefulWidget {
   const _PdfDocumentReaderPage({
     required this.title,
@@ -119,10 +197,10 @@ class _PdfDocumentReaderPage extends StatefulWidget {
 }
 
 class _PdfDocumentReaderPageState extends State<_PdfDocumentReaderPage> {
-  final TransformationController _zoomController = TransformationController();
   final List<Uint8List> _pages = [];
   bool _loading = true;
   bool _renderingMore = false;
+  int _percent = 0;
   int _renderToken = 0;
   String? _error;
 
@@ -135,28 +213,39 @@ class _PdfDocumentReaderPageState extends State<_PdfDocumentReaderPage> {
   @override
   void dispose() {
     _renderToken++;
-    _zoomController.dispose();
     super.dispose();
   }
 
   Future<void> _renderPages() async {
     final int token = ++_renderToken;
     try {
+      final int fileLen = await widget.pdfFile.length();
+      if (!mounted || token != _renderToken) return;
+      setState(() => _percent = 15);
+
       final bytes = await widget.pdfFile.readAsBytes();
       if (!mounted || token != _renderToken) return;
+      setState(() => _percent = 25);
 
-      final double dpi = bytes.length > 15 * 1024 * 1024
-          ? 100.0
-          : (bytes.length > 5 * 1024 * 1024 ? 115.0 : 140.0);
+      final double dpi = fileLen > 15 * 1024 * 1024
+          ? 90.0
+          : (fileLen > 5 * 1024 * 1024 ? 105.0 : 130.0);
+      final int estimated = (fileLen / 180000).round().clamp(1, 300);
 
       bool firstShown = false;
+      int count = 0;
+
       await for (final page in Printing.raster(bytes, dpi: dpi)) {
         if (!mounted || token != _renderToken) return;
         final png = await page.toPng();
         if (!mounted || token != _renderToken) return;
+        count++;
+        final denom = count > estimated ? count + 1 : estimated;
+        final pct = (25 + ((count / denom) * 70)).round().clamp(25, 99);
 
         setState(() {
           _pages.add(png);
+          _percent = pct;
           if (!firstShown) {
             firstShown = true;
             _loading = false;
@@ -167,6 +256,7 @@ class _PdfDocumentReaderPageState extends State<_PdfDocumentReaderPage> {
 
       if (!mounted || token != _renderToken) return;
       setState(() {
+        _percent = 100;
         _loading = false;
         _renderingMore = false;
       });
@@ -178,10 +268,6 @@ class _PdfDocumentReaderPageState extends State<_PdfDocumentReaderPage> {
         _renderingMore = false;
       });
     }
-  }
-
-  void _resetZoom() {
-    _zoomController.value = Matrix4.identity();
   }
 
   @override
@@ -199,17 +285,26 @@ class _PdfDocumentReaderPageState extends State<_PdfDocumentReaderPage> {
               pdfFile: widget.pdfFile,
             ),
           ),
-          if (_pages.isNotEmpty)
-            IconButton(
-              tooltip: 'Minimize / Reset Zoom',
-              icon: const Icon(Icons.zoom_out_map_rounded),
-              onPressed: _resetZoom,
-            ),
         ],
       ),
       body: SafeArea(
         child: _loading
-            ? const Center(child: CircularProgressIndicator())
+            ? Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const CircularProgressIndicator(),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Opening PDF... $_percent%',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF334155),
+                      ),
+                    ),
+                  ],
+                ),
+              )
             : _error != null
                 ? Center(
                     child: Padding(
@@ -232,74 +327,46 @@ class _PdfDocumentReaderPageState extends State<_PdfDocumentReaderPage> {
                                 horizontal: 14,
                                 vertical: 6,
                               ),
-                              color: const Color(0xFFEFF6FF),
+                              color: const Color(0xFFF1F5F9),
                               child: Row(
                                 children: [
-                                  const SizedBox(
-                                    width: 14,
-                                    height: 14,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
+                                  Expanded(
+                                    child: LinearProgressIndicator(
+                                      value: _percent / 100.0,
+                                      minHeight: 4,
+                                      borderRadius: BorderRadius.circular(4),
                                     ),
                                   ),
                                   const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Text(
-                                      'Loading remaining pages (${_pages.length} ready)...',
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        color: Color(0xFF1E3A8A),
-                                      ),
+                                  Text(
+                                    '$_percent% (${_pages.length}p)',
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF334155),
                                     ),
                                   ),
                                 ],
                               ),
                             ),
                           Expanded(
-                            child: InteractiveViewer(
-                              transformationController: _zoomController,
-                              panEnabled: true,
-                              scaleEnabled: true,
-                              minScale: 1.0,
-                              maxScale: 5.0,
-                              boundaryMargin: const EdgeInsets.all(64),
-                              child: ListView.separated(
-                                padding: const EdgeInsets.fromLTRB(
-                                  12,
-                                  12,
-                                  12,
-                                  28,
-                                ),
-                                itemCount: _pages.length,
-                                separatorBuilder: (_, __) =>
-                                    const SizedBox(height: 12),
-                                itemBuilder: (context, index) {
-                                  return Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        'Page ${index + 1} • Two fingers to zoom or minimize',
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600,
-                                          color: Color(0xFF475569),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 6),
-                                      Material(
-                                        elevation: 2,
-                                        color: Colors.white,
-                                        child: Image.memory(
-                                          _pages[index],
-                                          width: double.infinity,
-                                          fit: BoxFit.contain,
-                                        ),
-                                      ),
-                                    ],
-                                  );
-                                },
+                            child: ListView.separated(
+                              padding: const EdgeInsets.fromLTRB(
+                                12,
+                                10,
+                                12,
+                                24,
                               ),
+                              itemCount: _pages.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(height: 14),
+                              itemBuilder: (context, index) {
+                                return _ZoomablePdfPageTile(
+                                  pageNumber: index + 1,
+                                  totalPages: _pages.length,
+                                  bytes: _pages[index],
+                                );
+                              },
                             ),
                           ),
                         ],
@@ -326,20 +393,34 @@ class _PdfBottomBar extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: Theme.of(context).scaffoldBackgroundColor,
+        color: Colors.white,
         border: Border(
-          top: BorderSide(color: Colors.grey.shade300, width: 1),
+          top: BorderSide(color: Colors.grey.shade200, width: 1),
         ),
       ),
       child: SafeArea(
         top: false,
-        minimum: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+        minimum: const EdgeInsets.fromLTRB(12, 8, 12, 10),
         child: Row(
           children: [
             Expanded(
               child: FilledButton.icon(
                 onPressed: onDownload,
-                icon: const Icon(Icons.download_rounded),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 42),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  textStyle: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                icon: const Icon(Icons.download_rounded, size: 17),
                 label: const Text('Download'),
               ),
             ),
@@ -349,13 +430,21 @@ class _PdfBottomBar extends StatelessWidget {
                 onPressed: onRead,
                 style: OutlinedButton.styleFrom(
                   foregroundColor: const Color(0xFF0B2545),
-                  side: const BorderSide(color: Color(0xFF0B2545), width: 1.5),
-                  minimumSize: const Size.fromHeight(48),
+                  side: const BorderSide(color: Color(0xFFCBD5E1)),
+                  minimumSize: const Size(0, 42),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  textStyle: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(10),
                   ),
                 ),
-                icon: const Icon(Icons.menu_book_rounded),
+                icon: const Icon(Icons.menu_book_rounded, size: 17),
                 label: const Text('Read'),
               ),
             ),
@@ -364,7 +453,14 @@ class _PdfBottomBar extends StatelessWidget {
               IconButton.outlined(
                 tooltip: 'Print',
                 onPressed: onPrint,
-                icon: const Icon(Icons.print_rounded),
+                style: IconButton.styleFrom(
+                  side: const BorderSide(color: Color(0xFFCBD5E1)),
+                  minimumSize: const Size(42, 42),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                icon: const Icon(Icons.print_rounded, size: 18),
               ),
             ],
             const SizedBox(width: 6),
@@ -373,13 +469,21 @@ class _PdfBottomBar extends StatelessWidget {
                 onPressed: onShare,
                 style: OutlinedButton.styleFrom(
                   foregroundColor: const Color(0xFF1D63ED),
-                  side: const BorderSide(color: Color(0xFF1D63ED), width: 1.5),
-                  minimumSize: const Size.fromHeight(48),
+                  side: const BorderSide(color: Color(0xFF93C5FD)),
+                  minimumSize: const Size(0, 42),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  textStyle: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(10),
                   ),
                 ),
-                icon: const Icon(Icons.share_rounded),
+                icon: const Icon(Icons.share_rounded, size: 17),
                 label: const Text('Share'),
               ),
             ),
