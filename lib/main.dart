@@ -1027,8 +1027,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
 
   Future<void> _saveCurrentDocument() async {
     if (_selectedFile == null || _fileName == null || _isSaving) return;
-    final updatedText =
-        _isEditing ? _editController.text : _readableContent;
+    final updatedText = _isEditing ? _editController.text : _readableContent;
     final lower = _fileName!.toLowerCase();
 
     setState(() => _isSaving = true);
@@ -1063,8 +1062,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
 
   Future<void> _saveAsDocument() async {
     if (_selectedFile == null || _fileName == null || _isSaving) return;
-    final currentText =
-        _isEditing ? _editController.text : _readableContent;
+    final currentText = _isEditing ? _editController.text : _readableContent;
     final currentLower = _fileName!.toLowerCase();
 
     final baseName = _fileName!.contains('.')
@@ -1150,9 +1148,8 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
 
     final rawBase = chosen['name']!;
     final ext = chosen['ext']!;
-    final finalName = rawBase.toLowerCase().endsWith('.$ext')
-        ? rawBase
-        : '$rawBase.$ext';
+    final finalName =
+        rawBase.toLowerCase().endsWith('.$ext') ? rawBase : '$rawBase.$ext';
 
     setState(() => _isSaving = true);
     try {
@@ -1183,9 +1180,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            savedPath != null
-                ? 'Saved as $finalName'
-                : 'Save cancelled',
+            savedPath != null ? 'Saved as $finalName' : 'Save cancelled',
           ),
         ),
       );
