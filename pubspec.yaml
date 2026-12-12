@@ -21,6 +21,7 @@ dependencies:
   shared_preferences: ^2.3.3
   archive: ^3.6.1
   xml: ^6.5.0
+  flutter_pdfview: ^1.4.5
 
 dev_dependencies:
   flutter_test:
