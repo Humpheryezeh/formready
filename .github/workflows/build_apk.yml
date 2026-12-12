@@ -47,7 +47,18 @@ jobs:
         run: dart run flutter_launcher_icons
 
       - name: Build test APK
-        run: flutter build apk --release --no-shrink
+        run: |
+          for attempt in 1 2 3; do
+            echo "APK build attempt $attempt..."
+            if flutter build apk --release --no-shrink; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Build attempt $attempt failed; waiting 20s before retry..."
+              sleep 20
+            fi
+          done
+          exit 1
 
       - name: Upload APK for phone download
         uses: actions/upload-artifact@v4
