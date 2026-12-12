@@ -46,8 +46,9 @@ jobs:
       - name: Generate launcher icons
         run: dart run flutter_launcher_icons
 
-      - name: Force compileSdk 36 on app and all plugins
+      - name: Set Android compileSdk and targetSdk to 36
         run: |
+          git checkout -- android/build.gradle.kts 2>/dev/null || true
           python3 - <<'EOF'
           import re
           from pathlib import Path
@@ -62,17 +63,19 @@ jobs:
           root_gradle = Path("android/build.gradle.kts")
           if root_gradle.exists():
               rtext = root_gradle.read_text()
-              marker = "// FORCE_COMPILE_SDK_36"
+              marker = "// FORCE_ANDROID_SDK_36"
               if marker not in rtext:
                   snippet = """
-          // FORCE_COMPILE_SDK_36
+          // FORCE_ANDROID_SDK_36
           subprojects {
-              afterEvaluate {
-                  extensions.findByName("android")?.let { ext ->
-                      try {
-                          val m = ext.javaClass.getMethod("setCompileSdkVersion", Int::class.javaPrimitiveType)
-                          m.invoke(ext, 36)
-                      } catch (_: Exception) {}
+              plugins.withId("com.android.library") {
+                  extensions.configure<com.android.build.gradle.LibraryExtension> {
+                      compileSdk = 36
+                  }
+              }
+              plugins.withId("com.android.application") {
+                  extensions.configure<com.android.build.gradle.AppExtension> {
+                      compileSdk = 36
                   }
               }
           }
