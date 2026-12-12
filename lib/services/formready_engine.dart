@@ -488,7 +488,7 @@ class FormReadyEngine {
     return outFile;
   }
 
-  static Future> compressPdf({
+  static Future compressPdf({
     required File sourcePdf,
     required double dpi,
     required int jpegQuality,
