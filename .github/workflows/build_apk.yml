@@ -52,28 +52,28 @@ jobs:
           import re
           from pathlib import Path
 
-          app_gradle = Path("android/app/build.gradle.kts")
-          if app_gradle.exists():
-              text = app_gradle.read_text()
-              text = re.sub(r'compileSdk\s*=\s*[^\r\n]+', 'compileSdk = 36', text)
-              text = re.sub(r'targetSdk\s*=\s*[^\r\n]+', 'targetSdk = 36', text)
-              app_gradle.write_text(text)
+          for rel in ["android/app/build.gradle.kts", "android/app/build.gradle"]:
+              p = Path(rel)
+              if p.exists():
+                  text = p.read_text()
+                  text = re.sub(r'(compileSdk(?:Version)?)\s*=?\s*[^\r\n]+', r'\1 = 36' if '.kts' in rel else r'\1 36', text)
+                  text = re.sub(r'(targetSdk(?:Version)?)\s*=?\s*[^\r\n]+', r'\1 = 36' if '.kts' in rel else r'\1 36', text)
+                  p.write_text(text)
 
-          gradle_props = Path("android/gradle.properties")
-          if gradle_props.exists():
-              props = gradle_props.read_text()
-              if "flutter.compileSdkVersion=" in props:
-                  props = re.sub(r'flutter\.compileSdkVersion=.*', 'flutter.compileSdkVersion=36', props)
-              else:
-                  props += "\nflutter.compileSdkVersion=36\n"
-              if "flutter.targetSdkVersion=" in props:
-                  props = re.sub(r'flutter\.targetSdkVersion=.*', 'flutter.targetSdkVersion=36', props)
-              else:
-                  props += "flutter.targetSdkVersion=36\n"
-              gradle_props.write_text(props)
+          props_path = Path("android/gradle.properties")
+          if props_path.exists():
+              props = props_path.read_text()
+              for key in ["flutter.compileSdkVersion", "flutter.targetSdkVersion"]:
+                  if re.search(rf'^{re.escape(key)}\s*=', props, flags=re.M):
+                      props = re.sub(rf'^{re.escape(key)}\s*=.*$', f'{key}=36', props, flags=re.M)
+                  else:
+                      props += f"\n{key}=36\n"
+              props_path.write_text(props)
           EOF
-          grep -nE "compileSdk|targetSdk" android/app/build.gradle.kts || true
-          grep -nE "compileSdkVersion|targetSdkVersion" android/gradle.properties || true
+          echo "=== android/app/build.gradle.kts ==="
+          cat android/app/build.gradle.kts 2>/dev/null || true
+          echo "=== android/gradle.properties ==="
+          grep -nE "compileSdk|targetSdk" android/gradle.properties 2>/dev/null || true
 
       - name: Build test APK
         run: |
