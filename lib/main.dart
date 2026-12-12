@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
@@ -174,7 +175,7 @@ class _FormReadyMainShellState extends State<FormReadyMainShell> {
     _ToolMeta(
       id: 'doc_reader',
       title: 'PDF & Doc Reader',
-      subtitle: 'Read PDF, DOCX & text files inside app',
+      subtitle: 'Zoom PDFs & read DOCX/TXT files',
       icon: Icons.menu_book_rounded,
       color: Color(0xFF0F766E),
       bg: Color(0xFFF0FDFA),
@@ -236,9 +237,30 @@ class _FormReadyMainShellState extends State<FormReadyMainShell> {
   }
 
   Future<void> _refreshHistory() async {
-    final items = await FormReadyEngine.loadHistory() as List<ProcessedRecord>;
+    final items = await FormReadyEngine.loadHistory();
     if (!mounted) return;
     setState(() => _history = items);
+  }
+
+  Future<void> _openHistoryFile(ProcessedRecord item) async {
+    final file = File(item.filePath);
+    if (!await file.exists()) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('File no longer exists on device.')),
+      );
+      return;
+    }
+
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => DocumentReaderScreen(
+          initialFile: file,
+          initialFileName: item.fileName,
+          openedFromDevice: true,
+        ),
+      ),
+    );
   }
 
   Future<void> _downloadRecord(ProcessedRecord item) async {
@@ -625,6 +647,7 @@ class _FormReadyMainShellState extends State<FormReadyMainShell> {
       color: const Color(0xFFF3F6FA),
       elevation: 0,
       child: ListTile(
+        onTap: () => _openHistoryFile(item),
         title: Text(
           item.fileName,
           maxLines: 1,
@@ -635,6 +658,11 @@ class _FormReadyMainShellState extends State<FormReadyMainShell> {
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            IconButton(
+              tooltip: 'Open',
+              icon: const Icon(Icons.menu_book_rounded),
+              onPressed: () => _openHistoryFile(item),
+            ),
             IconButton(
               tooltip: 'Download',
               icon: const Icon(Icons.download_rounded),
@@ -702,22 +730,58 @@ class _FormReadyMainShellState extends State<FormReadyMainShell> {
 }
 
 class DocumentReaderScreen extends StatefulWidget {
-  const DocumentReaderScreen({super.key});
+  const DocumentReaderScreen({
+    super.key,
+    this.initialFile,
+    this.initialFileName,
+    this.openedFromDevice = false,
+  });
+
+  final File? initialFile;
+  final String? initialFileName;
+  final bool openedFromDevice;
 
   @override
   State<DocumentReaderScreen> createState() => _DocumentReaderScreenState();
 }
 
 class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
+  final TransformationController _zoomController = TransformationController();
+
   File? _selectedFile;
   String? _fileName;
+  bool _isLocalOpenedFile = false;
   String _mode = 'empty'; // empty | pdf | text
+  List<Uint8List> _pdfPageImages = [];
   String _readableContent = '';
   double _fontSize = 15.0;
   bool _loading = false;
+  String? _statusNote;
   String? _error;
 
-  Future<void> _openDocument() async {
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialFile != null) {
+      final name =
+          widget.initialFileName ?? widget.initialFile!.path.split('/').last;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _loadFile(
+          widget.initialFile!,
+          fileName: name,
+          fromDevice: widget.openedFromDevice,
+        );
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _zoomController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDocumentFromPhone() async {
     setState(() => _error = null);
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
@@ -731,21 +795,43 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
       return;
     }
 
-    final file = File(picked.path!);
-    final lower = picked.name.toLowerCase();
+    await _loadFile(
+      File(picked.path!),
+      fileName: picked.name,
+      fromDevice: true,
+    );
+  }
+
+  Future<void> _loadFile(
+    File file, {
+    required String fileName,
+    required bool fromDevice,
+  }) async {
+    final lower = fileName.toLowerCase();
+    _zoomController.value = Matrix4.identity();
 
     setState(() {
       _loading = true;
+      _error = null;
+      _statusNote = null;
       _selectedFile = file;
-      _fileName = picked.name;
+      _fileName = fileName;
+      _isLocalOpenedFile = fromDevice;
+      _pdfPageImages = [];
       _readableContent = '';
     });
 
     try {
       if (lower.endsWith('.pdf')) {
+        final bytes = await file.readAsBytes();
+        final pages = <Uint8List>[];
+        await for (final page in Printing.raster(bytes, dpi: 150)) {
+          pages.add(await page.toPng());
+        }
         if (!mounted) return;
         setState(() {
           _mode = 'pdf';
+          _pdfPageImages = pages;
           _loading = false;
         });
         return;
@@ -765,7 +851,6 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
         return;
       }
 
-      // Plain text / code / csv / json / fallback text scan
       final bytes = await file.readAsBytes();
       String text;
       try {
@@ -779,9 +864,14 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
             .replaceAll(RegExp(r'[^\x20-\x7E\r\n\t]'), ' ')
             .replaceAll(RegExp(r' {3,}'), '\n')
             .trim();
-        text = cleaned.isEmpty
-            ? 'Legacy .doc binary format detected. For best reading inside FormReady, save/convert the file as .docx or .pdf.'
-            : cleaned;
+        if (cleaned.isEmpty) {
+          text =
+              'Legacy binary .doc file opened.\n\nThis older Word format uses binary layout blocks rather than plain text. You can still share this file or convert/save it as .docx or .pdf for full text viewing inside FormReady.';
+          _statusNote = 'Legacy .doc format';
+        } else {
+          text = cleaned;
+          _statusNote = 'Extracted text from .doc';
+        }
       }
 
       if (!mounted) return;
@@ -809,7 +899,8 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
       return 'Invalid or unsupported DOCX archive.';
     }
 
-    final xmlString = utf8.decode(docEntry.content as List<int>, allowMalformed: true);
+    final xmlString =
+        utf8.decode(docEntry.content as List<int>, allowMalformed: true);
     final document = XmlDocument.parse(xmlString);
     final paragraphs = <String>[];
 
@@ -827,12 +918,13 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
     return paragraphs.join('\n\n');
   }
 
-  Future<void> _downloadCurrentFile() async {
+  Future<void> _saveGeneratedOrCopy() async {
     if (_selectedFile == null || _fileName == null) return;
     final bytes = await _selectedFile!.readAsBytes();
-    final ext = _fileName!.contains('.') ? _fileName!.split('.').last.toLowerCase() : null;
+    final ext =
+        _fileName!.contains('.') ? _fileName!.split('.').last.toLowerCase() : null;
     final saved = await FilePicker.platform.saveFile(
-      dialogTitle: 'Download Document',
+      dialogTitle: _isLocalOpenedFile ? 'Save Copy' : 'Download File',
       fileName: _fileName!,
       bytes: bytes,
       type: ext != null ? FileType.custom : FileType.any,
@@ -840,9 +932,17 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
     );
     if (saved != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Saved: $_fileName')),
+        SnackBar(
+          content: Text(
+            _isLocalOpenedFile ? 'Saved copy: $_fileName' : 'Downloaded: $_fileName',
+          ),
+        ),
       );
     }
+  }
+
+  void _resetZoom() {
+    _zoomController.value = Matrix4.identity();
   }
 
   @override
@@ -851,10 +951,16 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
       appBar: AppBar(
         title: Text(_fileName ?? 'PDF & Doc Reader'),
         actions: [
+          if (_mode == 'pdf' && _pdfPageImages.isNotEmpty)
+            IconButton(
+              tooltip: 'Reset Zoom',
+              icon: const Icon(Icons.zoom_out_map_rounded),
+              onPressed: _resetZoom,
+            ),
           IconButton(
             tooltip: 'Open another file',
             icon: const Icon(Icons.folder_open_rounded),
-            onPressed: _loading ? null : _openDocument,
+            onPressed: _loading ? null : _pickDocumentFromPhone,
           ),
         ],
       ),
@@ -895,13 +1001,13 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                               ),
                               const SizedBox(height: 8),
                               const Text(
-                                'Open PDF, DOCX, DOC, TXT, or CSV files directly inside the app without needing external reader apps.',
+                                'Pinch to zoom PDF pages or read DOCX and TXT files directly on your phone.',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(color: Color(0xFF475569)),
                               ),
                               const SizedBox(height: 20),
                               FilledButton.icon(
-                                onPressed: _openDocument,
+                                onPressed: _pickDocumentFromPhone,
                                 icon: const Icon(Icons.file_open_rounded),
                                 label: const Text('Choose Document to Read'),
                               ),
@@ -909,15 +1015,52 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                           ),
                         ),
                       )
-                    : _mode == 'pdf' && _selectedFile != null
-                        ? PdfPreview(
-                            build: (format) async => _selectedFile!.readAsBytes(),
-                            allowPrinting: true,
-                            allowSharing: true,
-                            canChangeOrientation: false,
-                            canChangePageFormat: false,
-                            canDebug: false,
-                          )
+                    : _mode == 'pdf'
+                        ? _pdfPageImages.isEmpty
+                            ? const Center(child: Text('No pages found in PDF.'))
+                            : InteractiveViewer(
+                                transformationController: _zoomController,
+                                minScale: 1.0,
+                                maxScale: 4.5,
+                                boundaryMargin: const EdgeInsets.all(48),
+                                child: ListView.separated(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    12,
+                                    12,
+                                    12,
+                                    28,
+                                  ),
+                                  itemCount: _pdfPageImages.length,
+                                  separatorBuilder: (_, __) =>
+                                      const SizedBox(height: 12),
+                                  itemBuilder: (context, index) {
+                                    return Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Page ${index + 1} of ${_pdfPageImages.length} (Pinch to zoom)',
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: Color(0xFF475569),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Material(
+                                          elevation: 2,
+                                          color: Colors.white,
+                                          child: Image.memory(
+                                            _pdfPageImages[index],
+                                            width: double.infinity,
+                                            fit: BoxFit.contain,
+                                          ),
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                ),
+                              )
                         : Column(
                             children: [
                               Container(
@@ -948,6 +1091,22 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                                   ],
                                 ),
                               ),
+                              if (_statusNote != null)
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 6,
+                                  ),
+                                  color: const Color(0xFFFEF3C7),
+                                  child: Text(
+                                    _statusNote!,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: Color(0xFF92400E),
+                                    ),
+                                  ),
+                                ),
                               Expanded(
                                 child: SingleChildScrollView(
                                   padding: const EdgeInsets.fromLTRB(
@@ -983,29 +1142,31 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                 minimum: const EdgeInsets.fromLTRB(16, 10, 16, 14),
                 child: Row(
                   children: [
+                    if (!_isLocalOpenedFile) ...[
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _saveGeneratedOrCopy,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFF0B2545),
+                            side: const BorderSide(
+                              color: Color(0xFF0B2545),
+                              width: 1.5,
+                            ),
+                            minimumSize: const Size.fromHeight(48),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          icon: const Icon(Icons.download_rounded),
+                          label: const Text('Download'),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                    ],
                     Expanded(
                       child: FilledButton.icon(
-                        onPressed: _downloadCurrentFile,
-                        icon: const Icon(Icons.download_rounded),
-                        label: const Text('Download'),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: OutlinedButton.icon(
                         onPressed: () => Share.shareXFiles(
                           [XFile(_selectedFile!.path)],
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFF1D63ED),
-                          side: const BorderSide(
-                            color: Color(0xFF1D63ED),
-                            width: 1.5,
-                          ),
-                          minimumSize: const Size.fromHeight(48),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
                         ),
                         icon: const Icon(Icons.share_rounded),
                         label: const Text('Share'),
