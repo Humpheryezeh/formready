@@ -46,46 +46,20 @@ jobs:
       - name: Generate launcher icons
         run: dart run flutter_launcher_icons
 
-      - name: Set Android compileSdk and targetSdk to 36
+      - name: Set Android SDK to 36
         run: |
-          git checkout -- android/build.gradle.kts 2>/dev/null || true
-          python3 - <<'EOF'
-          import re
-          from pathlib import Path
-
-          app_gradle = Path("android/app/build.gradle.kts")
-          if app_gradle.exists():
-              text = app_gradle.read_text()
-              text = re.sub(r'compileSdk\s*=\s*[^\r\n]+', 'compileSdk = 36', text)
-              text = re.sub(r'targetSdk\s*=\s*[^\r\n]+', 'targetSdk = 36', text)
-              app_gradle.write_text(text)
-
-          root_gradle = Path("android/build.gradle.kts")
-          if root_gradle.exists():
-              rtext = root_gradle.read_text()
-              marker = "// FORCE_ANDROID_SDK_36"
-              if marker not in rtext:
-                  snippet = """
-          // FORCE_ANDROID_SDK_36
-          subprojects {
-              plugins.withId("com.android.library") {
-                  extensions.configure<com.android.build.api.dsl.LibraryExtension> {
-                      compileSdk = 36
-                  }
-              }
-              plugins.withId("com.android.application") {
-                  extensions.configure<com.android.build.api.dsl.ApplicationExtension> {
-                      compileSdk = 36
-                      defaultConfig {
-                          targetSdk = 36
-                      }
-                  }
-              }
-          }
-          """
-                  root_gradle.write_text(rtext + "\n" + snippet)
-          EOF
-          grep -nE "compileSdk|targetSdk" android/app/build.gradle.kts || true
+          if [ -f "android/app/build.gradle.kts" ]; then
+            sed -i 's/compileSdk\s*=.*/compileSdk = 36/' android/app/build.gradle.kts
+            sed -i 's/targetSdk\s*=.*/targetSdk = 36/' android/app/build.gradle.kts
+            grep -nE "compileSdk|targetSdk" android/app/build.gradle.kts || true
+          fi
+          if [ -f "android/app/build.gradle" ]; then
+            sed -i 's/compileSdkVersion.*/compileSdkVersion 36/' android/app/build.gradle
+            sed -i 's/compileSdk\s*=.*/compileSdk = 36/' android/app/build.gradle
+            sed -i 's/targetSdkVersion.*/targetSdkVersion 36/' android/app/build.gradle
+            sed -i 's/targetSdk\s*=.*/targetSdk = 36/' android/app/build.gradle
+            grep -nE "compileSdk|targetSdk" android/app/build.gradle || true
+          fi
 
       - name: Build test APK
         run: flutter build apk --release --no-shrink
