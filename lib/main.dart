@@ -33,7 +33,7 @@ class _FormReadyAppState extends State<FormReadyApp> {
   @override
   void initState() {
     super.initState();
-    _splashTimer = Timer(const Duration(milliseconds: 1200), () {
+    _splashTimer = Timer(const Duration(milliseconds: 900), () {
       if (mounted) {
         setState(() => _showSplash = false);
       }
@@ -63,14 +63,21 @@ class _FormReadyAppState extends State<FormReadyApp> {
           backgroundColor: Color(0xFF0B2545),
           foregroundColor: Colors.white,
           elevation: 0,
+          centerTitle: false,
         ),
         filledButtonTheme: FilledButtonThemeData(
           style: FilledButton.styleFrom(
             backgroundColor: const Color(0xFF1D63ED),
             foregroundColor: Colors.white,
-            minimumSize: const Size.fromHeight(48),
+            minimumSize: const Size(0, 44),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            textStyle: const TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.2,
+            ),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(10),
             ),
           ),
         ),
@@ -105,24 +112,24 @@ class _SplashView extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Container(
-                width: 82,
-                height: 82,
+                width: 78,
+                height: 78,
                 decoration: BoxDecoration(
                   color: const Color(0xFF1D63ED),
-                  borderRadius: BorderRadius.circular(22),
+                  borderRadius: BorderRadius.circular(20),
                 ),
                 child: const Icon(
                   Icons.fact_check_rounded,
                   color: Colors.white,
-                  size: 44,
+                  size: 42,
                 ),
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 18),
               const Text(
                 'FormReady',
                 style: TextStyle(
                   color: Colors.white,
-                  fontSize: 30,
+                  fontSize: 28,
                   fontWeight: FontWeight.w800,
                 ),
               ),
@@ -131,7 +138,7 @@ class _SplashView extends StatelessWidget {
                 'Prepare. Compress. Convert. Submit.',
                 style: TextStyle(
                   color: Color(0xFFBFDBFE),
-                  fontSize: 13.5,
+                  fontSize: 13,
                 ),
               ),
             ],
@@ -773,6 +780,87 @@ class _FormReadyMainShellState extends State<FormReadyMainShell> {
   }
 }
 
+class _BrowserZoomPage extends StatefulWidget {
+  const _BrowserZoomPage({
+    required this.pageNumber,
+    required this.imageBytes,
+  });
+
+  final int pageNumber;
+  final Uint8List imageBytes;
+
+  @override
+  State<_BrowserZoomPage> createState() => _BrowserZoomPageState();
+}
+
+class _BrowserZoomPageState extends State<_BrowserZoomPage> {
+  final TransformationController _controller = TransformationController();
+  TapDownDetails? _doubleTapDetails;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _handleDoubleTap() {
+    if (_controller.value != Matrix4.identity()) {
+      _controller.value = Matrix4.identity();
+      return;
+    }
+    final pos = _doubleTapDetails?.localPosition ?? Offset.zero;
+    const scale = 2.2;
+    final x = -pos.dx * (scale - 1);
+    final y = -pos.dy * (scale - 1);
+    _controller.value = Matrix4.identity()
+      ..translate(x, y)
+      ..scale(scale);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+          child: Text(
+            'Page ${widget.pageNumber} • Pinch or double-tap to zoom',
+            style: const TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w500,
+              color: Color(0xFF64748B),
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Material(
+          elevation: 1.5,
+          borderRadius: BorderRadius.circular(8),
+          clipBehavior: Clip.antiAlias,
+          color: Colors.white,
+          child: GestureDetector(
+            onDoubleTapDown: (d) => _doubleTapDetails = d,
+            onDoubleTap: _handleDoubleTap,
+            child: InteractiveViewer(
+              transformationController: _controller,
+              panEnabled: true,
+              scaleEnabled: true,
+              minScale: 1.0,
+              maxScale: 5.0,
+              child: Image.memory(
+                widget.imageBytes,
+                width: double.infinity,
+                fit: BoxFit.contain,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class DocumentReaderScreen extends StatefulWidget {
   const DocumentReaderScreen({
     super.key,
@@ -790,13 +878,12 @@ class DocumentReaderScreen extends StatefulWidget {
 }
 
 class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
-  final TransformationController _zoomController = TransformationController();
-
   File? _selectedFile;
   String? _fileName;
   bool _isLocalOpenedFile = false;
   String _mode = 'empty'; // empty | pdf | text
-  List<Uint8List> _pdfPageImages = [];
+  final List<Uint8List> _pdfPageImages = [];
+  int _loadPercent = 0;
   bool _renderingMorePages = false;
   int _renderToken = 0;
   String _readableContent = '';
@@ -824,7 +911,6 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
   @override
   void dispose() {
     _renderToken++;
-    _zoomController.dispose();
     super.dispose();
   }
 
@@ -856,38 +942,49 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
   }) async {
     final int currentToken = ++_renderToken;
     final lower = fileName.toLowerCase();
-    _zoomController.value = Matrix4.identity();
 
     setState(() {
       _loading = true;
+      _loadPercent = 5;
       _renderingMorePages = false;
       _error = null;
       _statusNote = null;
       _selectedFile = file;
       _fileName = fileName;
       _isLocalOpenedFile = fromDevice;
-      _pdfPageImages = [];
+      _pdfPageImages.clear();
       _readableContent = '';
     });
 
     try {
       if (lower.endsWith('.pdf')) {
+        final int fileLen = await file.length();
+        if (!mounted || currentToken != _renderToken) return;
+        setState(() => _loadPercent = 15);
+
         final bytes = await file.readAsBytes();
         if (!mounted || currentToken != _renderToken) return;
+        setState(() => _loadPercent = 25);
 
-        final int fileLen = bytes.length;
         final double dpi = fileLen > 15 * 1024 * 1024
-            ? 100.0
-            : (fileLen > 5 * 1024 * 1024 ? 115.0 : 140.0);
+            ? 90.0
+            : (fileLen > 5 * 1024 * 1024 ? 105.0 : 130.0);
 
+        final int estimatedPages = (fileLen / 180000).round().clamp(1, 300);
         bool firstPageShown = false;
+        int count = 0;
+
         await for (final page in Printing.raster(bytes, dpi: dpi)) {
           if (!mounted || currentToken != _renderToken) return;
           final png = await page.toPng();
           if (!mounted || currentToken != _renderToken) return;
+          count++;
+          final denom = count > estimatedPages ? count + 1 : estimatedPages;
+          final pct = (25 + ((count / denom) * 70)).round().clamp(25, 99);
 
           setState(() {
             _pdfPageImages.add(png);
+            _loadPercent = pct;
             if (!firstPageShown) {
               firstPageShown = true;
               _mode = 'pdf';
@@ -900,6 +997,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
         if (!mounted || currentToken != _renderToken) return;
         setState(() {
           _mode = 'pdf';
+          _loadPercent = 100;
           _loading = false;
           _renderingMorePages = false;
         });
@@ -907,11 +1005,15 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
       }
 
       if (lower.endsWith('.docx')) {
+        setState(() => _loadPercent = 40);
         final bytes = await file.readAsBytes();
+        if (!mounted || currentToken != _renderToken) return;
+        setState(() => _loadPercent = 75);
         final extracted = _extractDocxText(bytes);
         if (!mounted || currentToken != _renderToken) return;
         setState(() {
           _mode = 'text';
+          _loadPercent = 100;
           _readableContent = extracted.isEmpty
               ? 'This DOCX file contains no readable body text (it may contain only images or tables).'
               : extracted;
@@ -920,7 +1022,11 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
         return;
       }
 
+      setState(() => _loadPercent = 45);
       final bytes = await file.readAsBytes();
+      if (!mounted || currentToken != _renderToken) return;
+      setState(() => _loadPercent = 80);
+
       String text;
       try {
         text = utf8.decode(bytes, allowMalformed: true);
@@ -946,6 +1052,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
       if (!mounted || currentToken != _renderToken) return;
       setState(() {
         _mode = 'text';
+        _loadPercent = 100;
         _readableContent = text;
         _loading = false;
       });
@@ -1009,14 +1116,16 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
       return;
     }
 
-    final textToPrint =
-        _readableContent.isNotEmpty ? _readableContent : utf8.decode(bytes, allowMalformed: true);
+    final textToPrint = _readableContent.isNotEmpty
+        ? _readableContent
+        : utf8.decode(bytes, allowMalformed: true);
     await Printing.layoutPdf(
       name: name,
       onLayout: (format) async {
         return Printing.convertHtml(
           format: format,
-          html: '<pre style="white-space:pre-wrap;font-family:sans-serif;font-size:13px;">${const HtmlEscape().convert(textToPrint)}</pre>',
+          html:
+              '<pre style="white-space:pre-wrap;font-family:sans-serif;font-size:13px;">${const HtmlEscape().convert(textToPrint)}</pre>',
         );
       },
     );
@@ -1041,10 +1150,6 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
     }
   }
 
-  void _resetZoom() {
-    _zoomController.value = Matrix4.identity();
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -1057,12 +1162,6 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
               icon: const Icon(Icons.print_rounded),
               onPressed: _printCurrentDocument,
             ),
-          if (_mode == 'pdf' && _pdfPageImages.isNotEmpty)
-            IconButton(
-              tooltip: 'Minimize / Reset Zoom',
-              icon: const Icon(Icons.zoom_out_map_rounded),
-              onPressed: _resetZoom,
-            ),
           IconButton(
             tooltip: 'Open another file',
             icon: const Icon(Icons.folder_open_rounded),
@@ -1072,7 +1171,22 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
       ),
       body: SafeArea(
         child: _loading
-            ? const Center(child: CircularProgressIndicator())
+            ? Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const CircularProgressIndicator(),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Opening file... $_loadPercent%',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF334155),
+                      ),
+                    ),
+                  ],
+                ),
+              )
             : _error != null
                 ? Padding(
                     padding: const EdgeInsets.all(20),
@@ -1093,7 +1207,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                             children: [
                               const Icon(
                                 Icons.menu_book_rounded,
-                                size: 56,
+                                size: 54,
                                 color: Color(0xFF1D63ED),
                               ),
                               const SizedBox(height: 14),
@@ -1107,7 +1221,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                               ),
                               const SizedBox(height: 8),
                               const Text(
-                                'Use two fingers to zoom/expand or minimize PDF pages, or read DOCX and TXT files directly on your phone.',
+                                'Pinch or double-tap any page to zoom in and out smoothly, or open DOCX and TXT files.',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(color: Color(0xFF475569)),
                               ),
@@ -1133,74 +1247,46 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                                         horizontal: 14,
                                         vertical: 6,
                                       ),
-                                      color: const Color(0xFFEFF6FF),
+                                      color: const Color(0xFFF1F5F9),
                                       child: Row(
                                         children: [
-                                          const SizedBox(
-                                            width: 14,
-                                            height: 14,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2,
+                                          Expanded(
+                                            child: LinearProgressIndicator(
+                                              value: _loadPercent / 100.0,
+                                              minHeight: 4,
+                                              borderRadius:
+                                                  BorderRadius.circular(4),
                                             ),
                                           ),
                                           const SizedBox(width: 10),
-                                          Expanded(
-                                            child: Text(
-                                              'Loading remaining pages (${_pdfPageImages.length} ready)...',
-                                              style: const TextStyle(
-                                                fontSize: 12,
-                                                color: Color(0xFF1E3A8A),
-                                              ),
+                                          Text(
+                                            '$_loadPercent% (${_pdfPageImages.length}p)',
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: Color(0xFF334155),
                                             ),
                                           ),
                                         ],
                                       ),
                                     ),
                                   Expanded(
-                                    child: InteractiveViewer(
-                                      transformationController: _zoomController,
-                                      panEnabled: true,
-                                      scaleEnabled: true,
-                                      minScale: 1.0,
-                                      maxScale: 5.0,
-                                      boundaryMargin: const EdgeInsets.all(64),
-                                      child: ListView.separated(
-                                        padding: const EdgeInsets.fromLTRB(
-                                          12,
-                                          12,
-                                          12,
-                                          28,
-                                        ),
-                                        itemCount: _pdfPageImages.length,
-                                        separatorBuilder: (_, __) =>
-                                            const SizedBox(height: 12),
-                                        itemBuilder: (context, index) {
-                                          return Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                'Page ${index + 1} • Two fingers to zoom or minimize',
-                                                style: const TextStyle(
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: Color(0xFF475569),
-                                                ),
-                                              ),
-                                              const SizedBox(height: 6),
-                                              Material(
-                                                elevation: 2,
-                                                color: Colors.white,
-                                                child: Image.memory(
-                                                  _pdfPageImages[index],
-                                                  width: double.infinity,
-                                                  fit: BoxFit.contain,
-                                                ),
-                                              ),
-                                            ],
-                                          );
-                                        },
+                                    child: ListView.separated(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        12,
+                                        10,
+                                        12,
+                                        24,
                                       ),
+                                      itemCount: _pdfPageImages.length,
+                                      separatorBuilder: (_, __) =>
+                                          const SizedBox(height: 14),
+                                      itemBuilder: (context, index) {
+                                        return _BrowserZoomPage(
+                                          pageNumber: index + 1,
+                                          imageBytes: _pdfPageImages[index],
+                                        );
+                                      },
                                     ),
                                   ),
                                 ],
@@ -1210,7 +1296,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                               Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 16,
-                                  vertical: 8,
+                                  vertical: 6,
                                 ),
                                 color: const Color(0xFFF3F6FA),
                                 child: Row(
@@ -1257,7 +1343,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                                     16,
                                     16,
                                     16,
-                                    28,
+                                    24,
                                   ),
                                   child: SelectableText(
                                     _readableContent,
@@ -1276,45 +1362,61 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
           ? null
           : Container(
               decoration: BoxDecoration(
-                color: Theme.of(context).scaffoldBackgroundColor,
+                color: Colors.white,
                 border: Border(
-                  top: BorderSide(color: Colors.grey.shade300, width: 1),
+                  top: BorderSide(color: Colors.grey.shade200, width: 1),
                 ),
               ),
               child: SafeArea(
                 top: false,
-                minimum: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+                minimum: const EdgeInsets.fromLTRB(16, 8, 16, 10),
                 child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     if (!_isLocalOpenedFile) ...[
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: _downloadGeneratedFile,
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: const Color(0xFF0B2545),
-                            side: const BorderSide(
-                              color: Color(0xFF0B2545),
-                              width: 1.5,
-                            ),
-                            minimumSize: const Size.fromHeight(48),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
+                      OutlinedButton.icon(
+                        onPressed: _downloadGeneratedFile,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF0B2545),
+                          side: const BorderSide(color: Color(0xFFCBD5E1)),
+                          minimumSize: const Size(0, 42),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
                           ),
-                          icon: const Icon(Icons.download_rounded),
-                          label: const Text('Download'),
+                          textStyle: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
                         ),
+                        icon: const Icon(Icons.download_rounded, size: 18),
+                        label: const Text('Download'),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 10),
                     ],
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: () => Share.shareXFiles(
-                          [XFile(_selectedFile!.path)],
-                        ),
-                        icon: const Icon(Icons.share_rounded),
-                        label: const Text('Share'),
+                    FilledButton.icon(
+                      onPressed: () => Share.shareXFiles(
+                        [XFile(_selectedFile!.path)],
                       ),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 42),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 8,
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      icon: const Icon(Icons.share_rounded, size: 18),
+                      label: const Text('Share'),
                     ),
                   ],
                 ),
