@@ -46,58 +46,8 @@ jobs:
       - name: Generate launcher icons
         run: dart run flutter_launcher_icons
 
-      - name: Set Android SDK to 36
-        run: |
-          git checkout -- android/build.gradle.kts 2>/dev/null || true
-          python3 - <<'EOF'
-          import re
-          from pathlib import Path
-
-          app_gradle = Path("android/app/build.gradle.kts")
-          if app_gradle.exists():
-              text = app_gradle.read_text()
-              text = re.sub(r'(?m)^(\s*)compileSdk\s*=\s*[^\r\n]+', r'\1compileSdk = 36', text)
-              text = re.sub(r'(?m)^(\s*)targetSdk\s*=\s*[^\r\n]+', r'\1targetSdk = 36', text)
-              app_gradle.write_text(text)
-
-          root_gradle = Path("android/build.gradle.kts")
-          if root_gradle.exists():
-              rtext = root_gradle.read_text()
-              marker = "// FORCE_SDK_36_PROJECTS_EVALUATED"
-              if marker not in rtext:
-                  snippet = """
-          // FORCE_SDK_36_PROJECTS_EVALUATED
-          gradle.projectsEvaluated {
-              subprojects {
-                  extensions.findByName("android")?.let { ext ->
-                      try {
-                          ext.javaClass.getMethod("compileSdk", Int::class.javaPrimitiveType).invoke(ext, 36)
-                      } catch (_: Exception) {
-                          try {
-                              ext.javaClass.getMethod("setCompileSdkVersion", Int::class.javaPrimitiveType).invoke(ext, 36)
-                          } catch (_: Exception) {}
-                      }
-                  }
-              }
-          }
-          """
-                  root_gradle.write_text(rtext + "\n" + snippet)
-          EOF
-          grep -nE "compileSdk|targetSdk" android/app/build.gradle.kts || true
-
       - name: Build test APK
-        run: |
-          for attempt in 1 2 3 4; do
-            echo "APK build attempt $attempt..."
-            if flutter build apk --release --no-shrink; then
-              exit 0
-            fi
-            if [ "$attempt" -lt 4 ]; then
-              echo "Attempt $attempt failed; waiting 25s before retry..."
-              sleep 25
-            fi
-          done
-          exit 1
+        run: flutter build apk --release --no-shrink
 
       - name: Upload APK for phone download
         uses: actions/upload-artifact@v4
