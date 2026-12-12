@@ -46,19 +46,21 @@ jobs:
       - name: Generate launcher icons
         run: dart run flutter_launcher_icons
 
-      - name: Build test APK
+      - name: Ensure Android compileSdk is 36
         run: |
-          for attempt in 1 2 3; do
-            echo "APK build attempt $attempt..."
-            if flutter build apk --release --no-shrink; then
-              exit 0
-            fi
-            if [ "$attempt" -lt 3 ]; then
-              echo "Build attempt $attempt failed; waiting 20s before retry..."
-              sleep 20
-            fi
-          done
-          exit 1
+          if [ -f "android/app/build.gradle.kts" ]; then
+            sed -i 's/compileSdk = .*/compileSdk = 36/' android/app/build.gradle.kts
+            sed -i 's/targetSdk = .*/targetSdk = 36/' android/app/build.gradle.kts
+          fi
+          if [ -f "android/app/build.gradle" ]; then
+            sed -i 's/compileSdkVersion .*/compileSdkVersion 36/' android/app/build.gradle
+            sed -i 's/compileSdk = .*/compileSdk = 36/' android/app/build.gradle
+            sed -i 's/targetSdkVersion .*/targetSdkVersion 36/' android/app/build.gradle
+            sed -i 's/targetSdk = .*/targetSdk = 36/' android/app/build.gradle
+          fi
+
+      - name: Build test APK
+        run: flutter build apk --release --no-shrink
 
       - name: Upload APK for phone download
         uses: actions/upload-artifact@v4
