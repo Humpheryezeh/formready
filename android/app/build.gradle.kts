@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.formready.formready"
-    compileSdk = 36
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
