@@ -1077,7 +1077,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
 
     final nameController = TextEditingController(text: '${baseName}_edited');
 
-    final chosen = await showDialog>(
+    final chosen = await showDialog(
       context: context,
       builder: (ctx) {
         return StatefulBuilder(
