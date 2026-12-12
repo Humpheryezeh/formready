@@ -46,18 +46,40 @@ jobs:
       - name: Generate launcher icons
         run: dart run flutter_launcher_icons
 
-      - name: Ensure Android compileSdk is 36
+      - name: Force compileSdk 36 on app and all plugins
         run: |
-          if [ -f "android/app/build.gradle.kts" ]; then
-            sed -i 's/compileSdk = .*/compileSdk = 36/' android/app/build.gradle.kts
-            sed -i 's/targetSdk = .*/targetSdk = 36/' android/app/build.gradle.kts
-          fi
-          if [ -f "android/app/build.gradle" ]; then
-            sed -i 's/compileSdkVersion .*/compileSdkVersion 36/' android/app/build.gradle
-            sed -i 's/compileSdk = .*/compileSdk = 36/' android/app/build.gradle
-            sed -i 's/targetSdkVersion .*/targetSdkVersion 36/' android/app/build.gradle
-            sed -i 's/targetSdk = .*/targetSdk = 36/' android/app/build.gradle
-          fi
+          python3 - <<'EOF'
+          import re
+          from pathlib import Path
+
+          app_gradle = Path("android/app/build.gradle.kts")
+          if app_gradle.exists():
+              text = app_gradle.read_text()
+              text = re.sub(r'compileSdk\s*=\s*[^\r\n]+', 'compileSdk = 36', text)
+              text = re.sub(r'targetSdk\s*=\s*[^\r\n]+', 'targetSdk = 36', text)
+              app_gradle.write_text(text)
+
+          root_gradle = Path("android/build.gradle.kts")
+          if root_gradle.exists():
+              rtext = root_gradle.read_text()
+              marker = "// FORCE_COMPILE_SDK_36"
+              if marker not in rtext:
+                  snippet = """
+          // FORCE_COMPILE_SDK_36
+          subprojects {
+              afterEvaluate {
+                  extensions.findByName("android")?.let { ext ->
+                      try {
+                          val m = ext.javaClass.getMethod("setCompileSdkVersion", Int::class.javaPrimitiveType)
+                          m.invoke(ext, 36)
+                      } catch (_: Exception) {}
+                  }
+              }
+          }
+          """
+                  root_gradle.write_text(rtext + "\n" + snippet)
+          EOF
+          grep -nE "compileSdk|targetSdk" android/app/build.gradle.kts || true
 
       - name: Build test APK
         run: flutter build apk --release --no-shrink
