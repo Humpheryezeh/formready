@@ -799,6 +799,8 @@ class DocumentReaderScreen extends StatefulWidget {
 }
 
 class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
+  final TransformationController _bodyZoomController = TransformationController();
+
   File? _selectedFile;
   String? _fileName;
   bool _isLocalOpenedFile = false;
@@ -822,6 +824,12 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
         fromDevice: widget.openedFromDevice,
       );
     }
+  }
+
+  @override
+  void dispose() {
+    _bodyZoomController.dispose();
+    super.dispose();
   }
 
   Future<void> _pickDocumentFromPhone() async {
@@ -851,6 +859,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
     required bool fromDevice,
   }) {
     final lower = fileName.toLowerCase();
+    _bodyZoomController.value = Matrix4.identity();
     setState(() {
       _error = null;
       _statusNote = null;
@@ -1010,7 +1019,10 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                 padding: const EdgeInsets.only(right: 6),
                 child: Text(
                   '${_currentPage + 1}/$_totalPages',
-                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ),
@@ -1062,7 +1074,7 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                           ),
                           const SizedBox(height: 8),
                           const Text(
-                            'PDFs open directly by file path with two-finger pinch zoom and original page formatting.',
+                            'PDFs open directly by file path with crisp rendering, two-finger pinch zoom, and original page formatting.',
                             textAlign: TextAlign.center,
                             style: TextStyle(color: Color(0xFF475569)),
                           ),
@@ -1077,100 +1089,135 @@ class _DocumentReaderScreenState extends State<DocumentReaderScreen> {
                     ),
                   )
                 : _mode == 'pdf' && _selectedFile != null
-                    ? PDFView(
-                        key: ValueKey(_selectedFile!.path),
-                        filePath: _selectedFile!.path,
-                        enableSwipe: true,
-                        swipeHorizontal: false,
-                        autoSpacing: true,
-                        pageFling: false,
-                        fitPolicy: FitPolicy.WIDTH,
-                        gestureRecognizers: {
-                          Factory<OneSequenceGestureRecognizer>(
-                            () => EagerGestureRecognizer(),
-                          ),
-                        },
-                        onRender: (pages) {
-                          if (!mounted) return;
-                          setState(() => _totalPages = pages ?? 0);
-                        },
-                        onPageChanged: (page, total) {
-                          if (!mounted) return;
-                          setState(() {
-                            _currentPage = page ?? 0;
-                            if (total != null) _totalPages = total;
-                          });
-                        },
-                        onError: (err) {
-                          if (!mounted) return;
-                          setState(() => _error = 'Unable to open PDF: $err');
+                    ? LayoutBuilder(
+                        builder: (context, constraints) {
+                          return InteractiveViewer(
+                            transformationController: _bodyZoomController,
+                            constrained: true,
+                            panEnabled: true,
+                            scaleEnabled: true,
+                            minScale: 1.0,
+                            maxScale: 5.0,
+                            child: SizedBox(
+                              width: constraints.maxWidth,
+                              height: constraints.maxHeight,
+                              child: PDFView(
+                                key: ValueKey(_selectedFile!.path),
+                                filePath: _selectedFile!.path,
+                                initialDpi: 200,
+                                enableSwipe: true,
+                                swipeHorizontal: false,
+                                autoSpacing: true,
+                                pageFling: false,
+                                fitPolicy: FitPolicy.WIDTH,
+                                gestureRecognizers: {
+                                  Factory<OneSequenceGestureRecognizer>(
+                                    () => EagerGestureRecognizer(),
+                                  ),
+                                },
+                                onRender: (pages) {
+                                  if (!mounted) return;
+                                  setState(() => _totalPages = pages ?? 0);
+                                },
+                                onPageChanged: (page, total) {
+                                  if (!mounted) return;
+                                  setState(() {
+                                    _currentPage = page ?? 0;
+                                    if (total != null) _totalPages = total;
+                                  });
+                                },
+                                onError: (err) {
+                                  if (!mounted) return;
+                                  setState(
+                                    () => _error = 'Unable to open PDF: $err',
+                                  );
+                                },
+                              ),
+                            ),
+                          );
                         },
                       )
-                    : Column(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 6,
-                            ),
-                            color: const Color(0xFFF3F6FA),
-                            child: Row(
-                              children: [
-                                const Text(
-                                  'Text Size:',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 13,
+                    : LayoutBuilder(
+                        builder: (context, constraints) {
+                          return InteractiveViewer(
+                            transformationController: _bodyZoomController,
+                            constrained: true,
+                            panEnabled: true,
+                            scaleEnabled: true,
+                            minScale: 1.0,
+                            maxScale: 5.0,
+                            child: SizedBox(
+                              width: constraints.maxWidth,
+                              height: constraints.maxHeight,
+                              child: Column(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                      vertical: 6,
+                                    ),
+                                    color: const Color(0xFFF3F6FA),
+                                    child: Row(
+                                      children: [
+                                        const Text(
+                                          'Text Size:',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                        Expanded(
+                                          child: Slider(
+                                            value: _fontSize,
+                                            min: 12,
+                                            max: 24,
+                                            onChanged: (v) =>
+                                                setState(() => _fontSize = v),
+                                          ),
+                                        ),
+                                        Text('${_fontSize.round()}pt'),
+                                      ],
+                                    ),
                                   ),
-                                ),
-                                Expanded(
-                                  child: Slider(
-                                    value: _fontSize,
-                                    min: 12,
-                                    max: 24,
-                                    onChanged: (v) =>
-                                        setState(() => _fontSize = v),
+                                  if (_statusNote != null)
+                                    Container(
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 16,
+                                        vertical: 6,
+                                      ),
+                                      color: const Color(0xFFFEF3C7),
+                                      child: Text(
+                                        _statusNote!,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: Color(0xFF92400E),
+                                        ),
+                                      ),
+                                    ),
+                                  Expanded(
+                                    child: SingleChildScrollView(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        16,
+                                        16,
+                                        16,
+                                        24,
+                                      ),
+                                      child: SelectableText(
+                                        _readableContent,
+                                        style: TextStyle(
+                                          fontSize: _fontSize,
+                                          height: 1.55,
+                                          color: const Color(0xFF0F172A),
+                                        ),
+                                      ),
+                                    ),
                                   ),
-                                ),
-                                Text('${_fontSize.round()}pt'),
-                              ],
-                            ),
-                          ),
-                          if (_statusNote != null)
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 6,
-                              ),
-                              color: const Color(0xFFFEF3C7),
-                              child: Text(
-                                _statusNote!,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: Color(0xFF92400E),
-                                ),
+                                ],
                               ),
                             ),
-                          Expanded(
-                            child: SingleChildScrollView(
-                              padding: const EdgeInsets.fromLTRB(
-                                16,
-                                16,
-                                16,
-                                24,
-                              ),
-                              child: SelectableText(
-                                _readableContent,
-                                style: TextStyle(
-                                  fontSize: _fontSize,
-                                  height: 1.55,
-                                  color: const Color(0xFF0F172A),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
+                          );
+                        },
                       ),
       ),
       bottomNavigationBar: _selectedFile == null
