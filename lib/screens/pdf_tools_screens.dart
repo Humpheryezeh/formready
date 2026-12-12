@@ -65,6 +65,26 @@ Future<void> _sharePdfFile(
   );
 }
 
+Future<void> _printPdfFile(
+  BuildContext context, {
+  required String title,
+  required File pdfFile,
+}) async {
+  if (!await pdfFile.exists()) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('PDF file was not found on device.')),
+    );
+    return;
+  }
+
+  final bytes = await pdfFile.readAsBytes();
+  await Printing.layoutPdf(
+    name: '$title.pdf',
+    onLayout: (_) async => bytes,
+  );
+}
+
 Future<void> _openPdfReader(
   BuildContext context, {
   required String title,
@@ -100,8 +120,10 @@ class _PdfDocumentReaderPage extends StatefulWidget {
 
 class _PdfDocumentReaderPageState extends State<_PdfDocumentReaderPage> {
   final TransformationController _zoomController = TransformationController();
-  List<Uint8List> _pages = [];
+  final List<Uint8List> _pages = [];
   bool _loading = true;
+  bool _renderingMore = false;
+  int _renderToken = 0;
   String? _error;
 
   @override
@@ -112,27 +134,48 @@ class _PdfDocumentReaderPageState extends State<_PdfDocumentReaderPage> {
 
   @override
   void dispose() {
+    _renderToken++;
     _zoomController.dispose();
     super.dispose();
   }
 
   Future<void> _renderPages() async {
+    final int token = ++_renderToken;
     try {
       final bytes = await widget.pdfFile.readAsBytes();
-      final rendered = <Uint8List>[];
-      await for (final page in Printing.raster(bytes, dpi: 150)) {
-        rendered.add(await page.toPng());
+      if (!mounted || token != _renderToken) return;
+
+      final double dpi = bytes.length > 15 * 1024 * 1024
+          ? 100.0
+          : (bytes.length > 5 * 1024 * 1024 ? 115.0 : 140.0);
+
+      bool firstShown = false;
+      await for (final page in Printing.raster(bytes, dpi: dpi)) {
+        if (!mounted || token != _renderToken) return;
+        final png = await page.toPng();
+        if (!mounted || token != _renderToken) return;
+
+        setState(() {
+          _pages.add(png);
+          if (!firstShown) {
+            firstShown = true;
+            _loading = false;
+            _renderingMore = true;
+          }
+        });
       }
-      if (!mounted) return;
+
+      if (!mounted || token != _renderToken) return;
       setState(() {
-        _pages = rendered;
         _loading = false;
+        _renderingMore = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || token != _renderToken) return;
       setState(() {
         _error = 'Unable to render PDF: $e';
         _loading = false;
+        _renderingMore = false;
       });
     }
   }
@@ -147,9 +190,18 @@ class _PdfDocumentReaderPageState extends State<_PdfDocumentReaderPage> {
       appBar: AppBar(
         title: Text(widget.title),
         actions: [
+          IconButton(
+            tooltip: 'Print',
+            icon: const Icon(Icons.print_rounded),
+            onPressed: () => _printPdfFile(
+              context,
+              title: widget.title,
+              pdfFile: widget.pdfFile,
+            ),
+          ),
           if (_pages.isNotEmpty)
             IconButton(
-              tooltip: 'Reset Zoom',
+              tooltip: 'Minimize / Reset Zoom',
               icon: const Icon(Icons.zoom_out_map_rounded),
               onPressed: _resetZoom,
             ),
@@ -171,42 +223,86 @@ class _PdfDocumentReaderPageState extends State<_PdfDocumentReaderPage> {
                   )
                 : _pages.isEmpty
                     ? const Center(child: Text('No pages found in PDF.'))
-                    : InteractiveViewer(
-                        transformationController: _zoomController,
-                        minScale: 1.0,
-                        maxScale: 4.5,
-                        boundaryMargin: const EdgeInsets.all(48),
-                        child: ListView.separated(
-                          padding: const EdgeInsets.fromLTRB(12, 12, 12, 28),
-                          itemCount: _pages.length,
-                          separatorBuilder: (_, __) =>
-                              const SizedBox(height: 12),
-                          itemBuilder: (context, index) {
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Page ${index + 1} of ${_pages.length} (Pinch to zoom)',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: Color(0xFF475569),
+                    : Column(
+                        children: [
+                          if (_renderingMore)
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 6,
+                              ),
+                              color: const Color(0xFFEFF6FF),
+                              child: Row(
+                                children: [
+                                  const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(height: 6),
-                                Material(
-                                  elevation: 2,
-                                  color: Colors.white,
-                                  child: Image.memory(
-                                    _pages[index],
-                                    width: double.infinity,
-                                    fit: BoxFit.contain,
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      'Loading remaining pages (${_pages.length} ready)...',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: Color(0xFF1E3A8A),
+                                      ),
+                                    ),
                                   ),
+                                ],
+                              ),
+                            ),
+                          Expanded(
+                            child: InteractiveViewer(
+                              transformationController: _zoomController,
+                              panEnabled: true,
+                              scaleEnabled: true,
+                              minScale: 1.0,
+                              maxScale: 5.0,
+                              boundaryMargin: const EdgeInsets.all(64),
+                              child: ListView.separated(
+                                padding: const EdgeInsets.fromLTRB(
+                                  12,
+                                  12,
+                                  12,
+                                  28,
                                 ),
-                              ],
-                            );
-                          },
-                        ),
+                                itemCount: _pages.length,
+                                separatorBuilder: (_, __) =>
+                                    const SizedBox(height: 12),
+                                itemBuilder: (context, index) {
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Page ${index + 1} • Two fingers to zoom or minimize',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: Color(0xFF475569),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Material(
+                                        elevation: 2,
+                                        color: Colors.white,
+                                        child: Image.memory(
+                                          _pages[index],
+                                          width: double.infinity,
+                                          fit: BoxFit.contain,
+                                        ),
+                                      ),
+                                    ],
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
       ),
     );
@@ -218,11 +314,13 @@ class _PdfBottomBar extends StatelessWidget {
     required this.onDownload,
     required this.onShare,
     required this.onRead,
+    this.onPrint,
   });
 
   final VoidCallback onDownload;
   final VoidCallback onShare;
   final VoidCallback onRead;
+  final VoidCallback? onPrint;
 
   @override
   Widget build(BuildContext context) {
@@ -245,7 +343,7 @@ class _PdfBottomBar extends StatelessWidget {
                 label: const Text('Download'),
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
             Expanded(
               child: OutlinedButton.icon(
                 onPressed: onRead,
@@ -261,7 +359,15 @@ class _PdfBottomBar extends StatelessWidget {
                 label: const Text('Read'),
               ),
             ),
-            const SizedBox(width: 8),
+            if (onPrint != null) ...[
+              const SizedBox(width: 6),
+              IconButton.outlined(
+                tooltip: 'Print',
+                onPressed: onPrint,
+                icon: const Icon(Icons.print_rounded),
+              ),
+            ],
+            const SizedBox(width: 6),
             Expanded(
               child: OutlinedButton.icon(
                 onPressed: onShare,
@@ -554,6 +660,11 @@ class _ImageToPdfScreenState extends State<ImageToPdfScreen> {
                 title: 'Generated PDF Reader',
                 pdfFile: _generatedPdf!,
               ),
+              onPrint: () => _printPdfFile(
+                context,
+                title: 'Generated PDF',
+                pdfFile: _generatedPdf!,
+              ),
               onShare: () => _sharePdfFile(
                 context,
                 pdfFile: _generatedPdf!,
@@ -771,6 +882,11 @@ class _PdfCompressorScreenState extends State<PdfCompressorScreen> {
               onRead: () => _openPdfReader(
                 context,
                 title: 'Compressed PDF Reader',
+                pdfFile: outFile,
+              ),
+              onPrint: () => _printPdfFile(
+                context,
+                title: 'Compressed PDF',
                 pdfFile: outFile,
               ),
               onShare: () => _sharePdfFile(
@@ -1002,6 +1118,11 @@ class _PdfManagerScreenState extends State<PdfManagerScreen> {
               onRead: () => _openPdfReader(
                 context,
                 title: 'Processed PDF Reader',
+                pdfFile: _outputPdf!,
+              ),
+              onPrint: () => _printPdfFile(
+                context,
+                title: 'Processed PDF',
                 pdfFile: _outputPdf!,
               ),
               onShare: () => _sharePdfFile(
